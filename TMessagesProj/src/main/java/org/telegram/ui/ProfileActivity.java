@@ -11679,7 +11679,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     notificationsDividerRow = rowCount++;
                 }
                 if (idRow == -1 && !mOverrideHideId) {
-                idRow = rowCount++;
+                    idRow = rowCount++;
+                }
+                notificationsRow = rowCount++;
             }
             if (rowCount > 0) {
                 infoSectionRow = rowCount++;
