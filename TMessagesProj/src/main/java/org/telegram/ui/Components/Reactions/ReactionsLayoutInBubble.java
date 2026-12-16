@@ -34,7 +34,6 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
-import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -42,7 +41,7 @@ import android.view.ViewConfiguration;
 
 import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
-import androidx.recyclerview.widget.ChatListItemAnimator;
+import org.telegram.ui.recyclerview.ChatListItemAnimator;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -63,9 +62,11 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.MessageDrawable;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.ChatMessageCell;
+import org.telegram.ui.Cells.IMessageCell;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.AnimatedFileDrawable;
@@ -188,6 +189,15 @@ public class ReactionsLayoutInBubble {
         hasPaidReaction = false;
         reactionButtons.clear();
         if (messageObject != null) {
+            boolean forceLikeDislikeReactions = false; /*!messageObject.isOutOwner()
+                    && !messageObject.isBotPendingDraft
+                    && BotForumHelper.isBotForum(currentAccount, messageObject.getDialogId())
+                    && messageObject.messageOwner.action == null;*/
+
+            if (forceLikeDislikeReactions && messageObject.messageOwner.reactions == null) {
+                messageObject.messageOwner.reactions = new TLRPC.TL_messageReactions();
+            }
+
             comparator.dialogId = messageObject.getDialogId();
             if (messageObject.messageOwner.reactions != null && messageObject.messageOwner.reactions.results != null) {
                 int totalCount = 0;
@@ -195,6 +205,9 @@ public class ReactionsLayoutInBubble {
                     totalCount += messageObject.messageOwner.reactions.results.get(i).count;
                 }
                 boolean includeEmptyStarButton = false;
+                boolean includeEmptyLikeButton = forceLikeDislikeReactions;
+                boolean includeEmptyDislikeButton = forceLikeDislikeReactions;
+
                 final TLRPC.ChatFull chatInfo = MessagesController.getInstance(currentAccount).getChatFull(-messageObject.getDialogId());
                 if (!isSmall && !messageObject.messageOwner.reactions.results.isEmpty() && chatInfo != null && chatInfo.paid_reactions_available) {
                     boolean hasPaidReaction = false;
@@ -202,18 +215,42 @@ public class ReactionsLayoutInBubble {
                         TLRPC.ReactionCount reactionCount = messageObject.messageOwner.reactions.results.get(i);
                         if (reactionCount.reaction instanceof TLRPC.TL_reactionPaid) {
                             hasPaidReaction = true;
-                            break;
+                        }
+                        if (reactionCount.reaction instanceof TLRPC.TL_reactionEmoji) {
+                            String emoji = ((TLRPC.TL_reactionEmoji) reactionCount.reaction).emoticon;
+                            if (TextUtils.equals("\uD83D\uDC4D", emoji)) {
+                                includeEmptyLikeButton = false;
+                            }
+                            if (TextUtils.equals("\uD83D\uDC4E", emoji)) {
+                                includeEmptyDislikeButton = false;
+                            }
                         }
                     }
                     if (!hasPaidReaction) {
                         includeEmptyStarButton = true;
                     }
                 }
-                for (int i = (includeEmptyStarButton ? -1 : 0); i < messageObject.messageOwner.reactions.results.size(); i++) {
+
+                ArrayList<TLRPC.Reaction> forcedReactions = new ArrayList<>();
+                if (includeEmptyStarButton) {
+                    forcedReactions.add(new TLRPC.TL_reactionPaid());
+                }
+                if (includeEmptyLikeButton) {
+                    TLRPC.TL_reactionEmoji emoji = new TLRPC.TL_reactionEmoji();
+                    emoji.emoticon = "\uD83D\uDC4D";
+                    forcedReactions.add(emoji);
+                }
+                if (includeEmptyDislikeButton) {
+                    TLRPC.TL_reactionEmoji emoji = new TLRPC.TL_reactionEmoji();
+                    emoji.emoticon = "\uD83D\uDC4E";
+                    forcedReactions.add(emoji);
+                }
+
+                for (int i = (-forcedReactions.size()); i < messageObject.messageOwner.reactions.results.size(); i++) {
                     TLRPC.ReactionCount reactionCount;
-                    if (i == -1) {
+                    if (i < 0) {
                         reactionCount = new TLRPC.TL_reactionCount();
-                        reactionCount.reaction = new TLRPC.TL_reactionPaid();
+                        reactionCount.reaction = forcedReactions.get(forcedReactions.size() + i);
                         reactionCount.chosen = false;
                         reactionCount.count = 0;
                     } else {
@@ -465,12 +502,14 @@ public class ReactionsLayoutInBubble {
     }
 
     public boolean hasOverlay() {
-        return hasPaidReaction && !(isEmpty && outButtons.isEmpty()) && LiteMode.isEnabled(LiteMode.FLAG_ANIMATED_EMOJI_REACTIONS);
+        return hasPaidReaction && !(isEmpty && outButtons.isEmpty())
+            && LiteMode.isEnabled(LiteMode.FLAG_ANIMATED_EMOJI_REACTIONS)
+            && LiteMode.isEnabled(LiteMode.FLAG_PARTICLES);
     }
 
-    public void drawOverlay(Canvas canvas, float animationProgress) {
+    public boolean drawOverlay(Canvas canvas, float animationProgress) {
         if (isEmpty && outButtons.isEmpty()) {
-            return;
+            return false;
         }
         float totalX = this.x;
         float totalY = this.y;
@@ -481,6 +520,7 @@ public class ReactionsLayoutInBubble {
             totalX = totalX * (animationProgress) + fromX * (1f - animationProgress);
             totalY = totalY * (animationProgress) + fromY * (1f - animationProgress);
         }
+        boolean needsInvalidate = false;
         for (int i = 0; i < reactionButtons.size(); i++) {
             ReactionButton reactionButton = reactionButtons.get(i);
             if (!reactionButton.paid) continue;
@@ -497,7 +537,7 @@ public class ReactionsLayoutInBubble {
                 alpha = animationProgress;
                 canvas.scale(s, s, totalX + x + reactionButton.width / 2f, totalY + y + reactionButton.height / 2f);
             }
-            reactionButton.drawOverlay(canvas, totalX + x, totalY + y, reactionButton.animationType == ANIMATION_TYPE_MOVE ? animationProgress : 1f, alpha, false);
+            needsInvalidate = needsInvalidate || reactionButton.drawOverlay(canvas, totalX + x, totalY + y, reactionButton.animationType == ANIMATION_TYPE_MOVE ? animationProgress : 1f, alpha, false);
             canvas.restore();
         }
         for (int i = 0; i < outButtons.size(); i++) {
@@ -506,9 +546,10 @@ public class ReactionsLayoutInBubble {
             float s = 0.5f + 0.5f * (1f - animationProgress);
             canvas.save();
             canvas.scale(s, s, totalX + reactionButton.x + reactionButton.width / 2f, totalY + reactionButton.y + reactionButton.height / 2f);
-            outButtons.get(i).drawOverlay(canvas, totalX + reactionButton.x, totalY + reactionButton.y, 1f, (1f - animationProgress), false);
+            needsInvalidate = needsInvalidate || outButtons.get(i).drawOverlay(canvas, totalX + reactionButton.x, totalY + reactionButton.y, 1f, (1f - animationProgress), false);
             canvas.restore();
         }
+        return needsInvalidate;
     }
 
     public void drawPreview(View view, Canvas canvas, int offset, Integer drawOnlyReaction) {
@@ -550,16 +591,8 @@ public class ReactionsLayoutInBubble {
     }
 
     private void didPressReaction(TLRPC.ReactionCount reaction, boolean longpress, float x, float y) {
-        if (parentView instanceof ChatMessageCell) {
-            final ChatMessageCell cell = (ChatMessageCell) parentView;
-            final ChatMessageCell.ChatMessageCellDelegate delegate = cell.getDelegate();
-            if (delegate == null) return;
-            delegate.didPressReaction(cell, reaction, longpress, x, y);
-        } else if (parentView instanceof ChatActionCell) {
-            final ChatActionCell cell = (ChatActionCell) parentView;
-            final ChatActionCell.ChatActionCellDelegate delegate = cell.getDelegate();
-            if (delegate == null) return;
-            delegate.didPressReaction(cell, reaction, longpress, x, y);
+        if (parentView instanceof IMessageCell) {
+            ((IMessageCell) parentView).didPressReactionFromLayout(reaction, longpress, x, y);
         }
     }
 
@@ -783,6 +816,7 @@ public class ReactionsLayoutInBubble {
         public boolean wasDrawn;
         public String key;
         public boolean choosen;
+        public boolean drawBgOnlyIfChosen;
 
         public String countText;
         public TLRPC.Reaction reaction;
@@ -827,6 +861,8 @@ public class ReactionsLayoutInBubble {
         public final ButtonBounce bounce;
         private StarsReactionsSheet.Particles particles;
 
+        private RLottieDrawable starDrawable;
+
         protected int getCacheType() {
             if (isTag) {
                 return AnimatedEmojiDrawable.CACHE_TYPE_SAVED_REACTION;
@@ -851,6 +887,7 @@ public class ReactionsLayoutInBubble {
             }
             if (textDrawable == null) {
                 textDrawable = new AnimatedTextView.AnimatedTextDrawable(true, true, true);
+                textDrawable.ignoreRTL = true;
                 textDrawable.setAnimationProperties(.4f, 0, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
                 textDrawable.setTextSize(dp(13));
                 textDrawable.setCallback(supercallback);
@@ -891,8 +928,12 @@ public class ReactionsLayoutInBubble {
                 if (visibleReaction.isStar) {
                     paid = true;
                     if (LiteMode.isEnabled(LiteMode.FLAG_ANIMATED_EMOJI_REACTIONS)) {
-                        RLottieDrawable drawable = new RLottieDrawable(R.raw.star_reaction_click, "star_reaction_click", dp(40), dp(40));
-                        imageReceiver.setImageBitmap(drawable);
+                        if (reuseFrom != null && reuseFrom.starDrawable != null) {
+                            starDrawable = reuseFrom.starDrawable;
+                        } else {
+                            starDrawable = new RLottieDrawable(R.raw.star_reaction_click, dp(40), dp(40));
+                        }
+                        imageReceiver.setImageBitmap(starDrawable);
                     } else {
                         imageReceiver.setImageBitmap(ApplicationLoader.applicationContext.getResources().getDrawable(R.drawable.star_reaction).mutate());
                     }
@@ -901,7 +942,7 @@ public class ReactionsLayoutInBubble {
 //                    } else {
 //                        imageReceiver.setImageBitmap(ApplicationLoader.applicationContext.getResources().getDrawable(R.drawable.star_small_inner));
 //                    }
-                    particles = reuseFrom != null && reuseFrom.particles != null ? reuseFrom.particles : new StarsReactionsSheet.Particles(StarsReactionsSheet.Particles.TYPE_RADIAL, SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_HIGH ? 25 : 8);
+                    particles = reuseFrom != null && reuseFrom.particles != null ? reuseFrom.particles : new StarsReactionsSheet.Particles(StarsReactionsSheet.Particles.TYPE_RADIAL, SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_HIGH ? 18 : 8);
                 } else if (visibleReaction.emojicon != null) {
                     TLRPC.TL_availableReaction r = MediaDataController.getInstance(currentAccount).getReactionsMap().get(visibleReaction.emojicon);
                     if (r != null) {
@@ -966,29 +1007,30 @@ public class ReactionsLayoutInBubble {
             return false;
         }
 
-        public void drawOverlay(Canvas canvas, float x, float y, float progress, float alpha, boolean drawOverlayScrim) {
-            if (particles == null) return;
-            if (!LiteMode.isEnabled(LiteMode.FLAG_ANIMATED_EMOJI_REACTIONS)) return;
+        public boolean drawOverlay(Canvas canvas, float x, float y, float progress, float alpha, boolean drawOverlayScrim) {
+            if (particles == null) return false;
+            if (!LiteMode.isEnabled(LiteMode.FLAG_ANIMATED_EMOJI_REACTIONS) || !LiteMode.isEnabled(LiteMode.FLAG_PARTICLES)) return false;
 
             AndroidUtilities.rectTmp.set(x, y, x + width, y + height);
             float rad = height / 2f;
 
-            tagPath.rewind();
-            tagPath.addRoundRect(AndroidUtilities.rectTmp, rad, rad, Path.Direction.CW);
-
             particles.bounds.set(AndroidUtilities.rectTmp);
             particles.bounds.inset(-dp(4), -dp(4));
             particles.setBounds(particles.bounds);
-            particles.process();
-            if (parentView != null) {
-                parentView.invalidate();
-            }
+            final boolean needsPostInvalidate = particles.process();
             particles.draw(canvas, ColorUtils.blendARGB(ColorUtils.setAlphaComponent(backgroundColor, 0xFF), ColorUtils.blendARGB(serviceTextColor, ColorUtils.setAlphaComponent(backgroundColor, 0xFF), .4f), getDrawServiceShaderBackground()));
 
-            canvas.save();
-            canvas.clipPath(tagPath);
-            particles.draw(canvas, textColor);
-            canvas.restore();
+            if (isSelected) {
+                tagPath.rewind();
+                tagPath.addRoundRect(AndroidUtilities.rectTmp, rad, rad, Path.Direction.CW);
+
+                canvas.save();
+                canvas.clipPath(tagPath);
+                particles.draw(canvas, textColor);
+                canvas.restore();
+            }
+
+            return needsPostInvalidate;
         }
 
         public void draw(Canvas canvas, float x, float y, float progress, float alpha, boolean drawOverlayScrim, boolean scrimProgressDirection, float scrimProgress) {
@@ -1034,6 +1076,11 @@ public class ReactionsLayoutInBubble {
                     serviceBackgroundColor = Color.TRANSPARENT;
                 }
             }
+            if (drawBgOnlyIfChosen) {
+                backgroundColor = 0;
+                serviceBackgroundColor = 0;
+            }
+
             updateColors(progress);
             textPaint.setColor(lastDrawnTextColor);
             if (textDrawable != null) {
@@ -1078,7 +1125,7 @@ public class ReactionsLayoutInBubble {
                 canvas.scale(bounceScale, bounceScale, x + w / 2f, y + height / 2f);
             }
             float rad = height / 2f;
-            if (getDrawServiceShaderBackground() > 0) {
+            if (getDrawServiceShaderBackground() > 0 && !drawBgOnlyIfChosen) {
                 Paint paint1 = Theme.getThemePaint(Theme.key_paint_chatActionBackground, resourcesProvider);
                 Paint paint2 = Theme.getThemePaint(Theme.key_paint_chatActionBackgroundDarken, resourcesProvider);
                 int oldAlpha = paint1.getAlpha();
@@ -1093,7 +1140,7 @@ public class ReactionsLayoutInBubble {
                 paint2.setAlpha(oldAlpha2);
             }
             if (drawOverlayScrim && getDrawServiceShaderBackground() < 1 && parentView instanceof ChatMessageCell) {
-                Theme.MessageDrawable messageBackground = ((ChatMessageCell) parentView).getCurrentBackgroundDrawable(false);
+                MessageDrawable messageBackground = ((ChatMessageCell) parentView).getCurrentBackgroundDrawable(false);
                 if (messageBackground != null && !isTag) {
                     canvas.drawRoundRect(AndroidUtilities.rectTmp, rad, rad, messageBackground.getPaint());
                 }
@@ -1153,8 +1200,10 @@ public class ReactionsLayoutInBubble {
                 tx = textDrawable.getCurrentWidth() + dp(4) * textDrawable.isNotEmpty();
             }
             if (scrimProgress > 0.0f && !isTag && scrimPreviewCounterDrawable != null && avatarsDrawable == null) {
+                // counterDrawable centers short counts in a box of at least dp(12), match it to avoid a jump
+                final float counterOffset = Math.max(0, (dp(12) - scrimPreviewCounterDrawable.getCurrentWidth()) / 2f);
                 canvas.save();
-                canvas.translate(x + dp(hasName && !drawTagDot() ? 10 : (hasName ? 9 : 8)) + dp(20) + dp(animatedEmojiDrawable != null ? 5 : 2), y - dp(1));
+                canvas.translate(x + dp(hasName && !drawTagDot() ? 10 : (hasName ? 9 : 8)) + dp(20) + dp(animatedEmojiDrawable != null ? 5 : 2) + counterOffset, y - dp(1));
                 scrimPreviewCounterDrawable.setBounds(0, 0, width, height);
                 scrimPreviewCounterDrawable.draw(canvas);
                 scrimPreviewCounterDrawable.setAlpha((int) (0xFF * alpha));
@@ -1246,8 +1295,16 @@ public class ReactionsLayoutInBubble {
                             parentView.invalidate();
                         }
                     }
-                    imageReceiver2.setImageCoords(imageReceiver.getImageX() - imageReceiver.getImageWidth() / 2, imageReceiver.getImageY() - imageReceiver.getImageWidth() / 2, imageReceiver.getImageWidth() * 2, imageReceiver.getImageHeight() * 2);
+                    // lottie bounds are truncated to int, so keep the fractional offset in canvas translation
+                    // to match the static last frame exactly and avoid a jump when the animation ends
+                    final float x2 = imageReceiver.getImageX() - imageReceiver.getImageWidth() / 2;
+                    final float y2 = imageReceiver.getImageY() - imageReceiver.getImageHeight() / 2;
+                    final int ix2 = (int) Math.floor(x2), iy2 = (int) Math.floor(y2);
+                    imageReceiver2.setImageCoords(ix2, iy2, imageReceiver.getImageWidth() * 2, imageReceiver.getImageHeight() * 2);
+                    canvas.save();
+                    canvas.translate(x2 - ix2, y2 - iy2);
                     imageReceiver2.draw(canvas);
+                    canvas.restore();
                 }
                 if (drawStaticImage) {
                     imageReceiver.draw(canvas);
@@ -1315,11 +1372,6 @@ public class ReactionsLayoutInBubble {
         }
 
         public void startAnimation() {
-//            if (paid && imageReceiver.getLottieAnimation() == null) {
-//                RLottieDrawable drawable = new RLottieDrawable(R.raw.star_reaction_click, "star_reaction_click", dp(40), dp(40));
-//                imageReceiver.setImageBitmap(drawable);
-//                return;
-//            }
             ImageReceiver imageReceiver;
             if (animatedEmojiDrawable != null && animatedEmojiDrawable.getImageReceiver() != null) {
                 imageReceiver = animatedEmojiDrawable.getImageReceiver();
@@ -1457,12 +1509,11 @@ public class ReactionsLayoutInBubble {
         }
         float eventX = event.getX();
         float eventY = event.getY();
-        if (parentView instanceof ChatMessageCell) {
+        if (parentView instanceof org.telegram.ui.Cells.IMessageCell) {
             eventY -= parentView.getPaddingTop();
-        } else if (parentView instanceof ChatActionCell) {
-            ChatActionCell actionCell = (ChatActionCell) parentView;
-            eventX -= actionCell.sideMenuWidth / 2f;
-            eventY -= parentView.getPaddingTop();
+            if (parentView instanceof ChatActionCell) {
+                eventX -= ((ChatActionCell) parentView).sideMenuWidth / 2f;
+            }
         }
         float x = eventX - this.x;
         float y = eventY - this.y;

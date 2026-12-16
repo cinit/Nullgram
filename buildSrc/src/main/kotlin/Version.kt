@@ -20,11 +20,11 @@ import org.gradle.api.JavaVersion
 object Version {
 
     @JvmStatic
-    val java = JavaVersion.VERSION_17
+    val java = JavaVersion.VERSION_21
 
     @JvmStatic
-    val officialVersionName = "12.0.1"
+    val officialVersionName = "13.4.0"
 
     @JvmStatic
-    val isStable = false
+    val isStable = true
 }

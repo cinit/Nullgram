@@ -44,6 +44,7 @@ object Defines {
     @BooleanConfig const val linkedUser = "linkedUser"
     const val linkedUserPrefix = "linkedUser_"
     @BooleanConfig const val overrideChannelAlias = "overrideChannelAlias"
+    @BooleanConfig const val disableProfileAvatarBlur = "disableProfileAvatarBlur"
     @BooleanConfig const val hidePhone = "hidePhone"
     @BooleanConfig const val openArchiveOnPull = "openArchiveOnPull"
     @BooleanConfig const val disableJumpToNextChannel = "disableJumpToNextChannel"
@@ -51,6 +52,7 @@ object Defines {
     @BooleanConfig const val showExactNumber = "showExactNumber"
     @BooleanConfig const val disableTrendingSticker = "disableTrendingSticker"
     @BooleanConfig const val disablePremiumSticker = "disablePremiumSticker"
+    @BooleanConfig const val disableAiEditor = "disableAiEditor"
     @BooleanConfig const val disableInstantCamera = "disableInstantCamera"
     @BooleanConfig const val showHiddenSettings = "showHiddenSettings"
     @BooleanConfig const val confirmToSendMediaMessages = "confirmToSendMediaMessages"
@@ -67,6 +69,7 @@ object Defines {
     @BooleanConfig const val avatarAsDrawerBackground = "avatarAsDrawerBackground"
     @BooleanConfig const val avatarBackgroundBlur = "avatarBackgroundBlur"
     @BooleanConfig const val avatarBackgroundDarken = "avatarBackgroundDarken"
+    @BooleanConfig const val hideSideShareButton = "hideSideShareButton"
     @BooleanConfig const val hideTimeForSticker = "hideTimeForSticker"
     @BooleanConfig const val showMessageID = "showMessageID"
     @BooleanConfig const val hideQuickSendMediaBottom = "hideQuickSendMediaButtom"
@@ -104,7 +107,11 @@ object Defines {
     @BooleanConfig const val hideTitle = "hideTitle"
     @BooleanConfig const val showHideTitle = "showHideTitle"
     @StringConfig("") const val messageFilter = "messageFilter1"
-    @BooleanConfig const val sendLargePhoto = "sendLargePhoto"
+    @BooleanConfig const val sendLargeVideo = "sendLargeVideo"
+    @BooleanConfig const val takeGifAsVideo = "takeGifAsVideo"
+    @BooleanConfig const val forceChatBlur = "forceChatBlur"
+    @BooleanConfig const val alwaysShowDownloadIcon = "alwaysShowDownloadIcon"
+    @StringConfig("Nullgram") const val customSavePath = "customSavePath"
 
     /**
      * 0 default 1 online 2 offline

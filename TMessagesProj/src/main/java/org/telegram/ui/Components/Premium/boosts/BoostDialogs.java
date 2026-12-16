@@ -45,6 +45,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.BoostsActivity;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.Bulletin;
@@ -52,8 +53,8 @@ import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EffectsTextView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.NumberPicker;
+import org.telegram.ui.Gifts.GiftRecipientSheet;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.Stars.StarsIntroActivity;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -402,7 +403,7 @@ public class BoostDialogs {
             calendar.setTimeInMillis(System.currentTimeMillis() + (long) dayPicker.getValue() * 24 * 3600 * 1000);
             calendar.set(Calendar.HOUR_OF_DAY, hourPicker.getValue());
             calendar.set(Calendar.MINUTE, minutePicker.getValue() * 5);
-            datePickerDelegate.didSelectDate(true, (int) (calendar.getTimeInMillis() / 1000));
+            datePickerDelegate.didSelectDate(true, (int) (calendar.getTimeInMillis() / 1000), 0);
             builder.getDismissRunnable().run();
         });
 
@@ -410,7 +411,7 @@ public class BoostDialogs {
         BottomSheet bottomSheet = builder.show();
         bottomSheet.setBackgroundColor(datePickerColors.backgroundColor);
         bottomSheet.fixNavigationBar(datePickerColors.backgroundColor);
-        AndroidUtilities.setLightStatusBar(bottomSheet.getWindow(), ColorUtils.calculateLuminance(datePickerColors.backgroundColor) > 0.7f);
+        AndroidUtilities.setLightStatusBar(bottomSheet, ColorUtils.calculateLuminance(datePickerColors.backgroundColor) > 0.7f);
     }
 
     public static void showUnsavedChanges(int type, Context context, Theme.ResourcesProvider resourcesProvider, Runnable onApply, Runnable onDiscard) {
@@ -627,8 +628,8 @@ public class BoostDialogs {
             bottomTextView.setTypeface(AndroidUtilities.bold());
             bottomTextView.setGravity(Gravity.CENTER);
             bottomTextView.setText(str);
-            bottomTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular, resourcesProvider));
-            bottomTextView.setBackground(Theme.createRoundRectDrawable(dp(10), dp(10), Theme.multAlpha(Theme.getColor(Theme.key_text_RedRegular, resourcesProvider), 0.1f)));
+            ThemeBind.textColor(bottomTextView, Theme.key_text_RedRegular, resourcesProvider);
+            ThemeBind.fillBackground(bottomTextView, Theme.createRoundRectDrawable(dp(10), dp(10), Theme.multAlpha(Theme.getColor(Theme.key_text_RedRegular, resourcesProvider), 0.1f)), ThemeBind.multAlpha(Theme.key_text_RedRegular, 0.1f), resourcesProvider);
             bottomTextView.setPadding(dp(12), dp(12), dp(12), dp(12));
             builder.addBottomView(bottomTextView);
             builder.setMessage(stringBuilder);
@@ -663,11 +664,11 @@ public class BoostDialogs {
             }
             EffectsTextView topTextView = new EffectsTextView(context);
             NotificationCenter.listenEmojiLoading(topTextView);
-            topTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+            ThemeBind.textColor(topTextView, Theme.key_dialogTextBlack, resourcesProvider);
             topTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             topTextView.setGravity(Gravity.CENTER);
             topTextView.setText(str);
-            topTextView.setBackground(Theme.createRoundRectDrawable(dp(8), dp(8), Theme.getColor(Theme.key_profile_actionPressedBackground, resourcesProvider)));
+            ThemeBind.fillBackground(topTextView, Theme.createRoundRectDrawable(dp(8), dp(8), Theme.getColor(Theme.key_profile_actionPressedBackground, resourcesProvider)), ThemeBind.of(Theme.key_profile_actionPressedBackground), resourcesProvider);
             topTextView.setPadding(dp(8), dp(8), dp(8), dp(9));
             builder.aboveMessageView(topTextView);
             applyDialogStyle(builder.show(), false);
@@ -846,7 +847,7 @@ public class BoostDialogs {
         builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatPluralString("BoostingGetMoreBoostByGiftingCount", BoostRepository.boostsPerSentGift(), chat.title)));
         builder.setNegativeButton(getString("GiftPremium", R.string.GiftPremium), (dialogInterface, i) -> {
             bottomSheet.dismiss();
-            UserSelectorBottomSheet.open();
+            GiftRecipientSheet.open();
         });
         builder.setPositiveButton(getString("Close", R.string.Close), (dialogInterface, i) -> {
 

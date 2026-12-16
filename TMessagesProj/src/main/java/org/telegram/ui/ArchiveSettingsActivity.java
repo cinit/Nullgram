@@ -1,5 +1,7 @@
 package org.telegram.ui;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+
 import android.content.Context;
 import android.text.TextUtils;
 import android.view.View;
@@ -21,6 +23,7 @@ import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -59,7 +62,7 @@ public class ArchiveSettingsActivity extends BaseFragment implements Notificatio
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(frameLayout, Theme.key_windowBackgroundGray, getResourceProvider());
 
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false) {
@@ -92,13 +95,13 @@ public class ArchiveSettingsActivity extends BaseFragment implements Notificatio
                 ((TextCheckCell) view).setChecked(settings.keep_archived_folders);
                 changed = true;
             } else if (item.id == 7) {
-                if (!getUserConfig().isPremium() && !getMessagesController().autoarchiveAvailable && !settings.archive_and_mute_new_noncontact_peers) {
+                if (!getUserConfig().isPremium() && !getMessagesController().config.autoarchiveAvailable.get() && !settings.archive_and_mute_new_noncontact_peers) {
                     final Bulletin.SimpleLayout layout = new Bulletin.SimpleLayout(getContext(), getResourceProvider());
                     layout.textView.setText(AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.UnlockPremium), Theme.key_undo_cancelColor, 0, () -> {
                         presentFragment(new PremiumPreviewFragment("settings"));
                     }));
                     layout.textView.setSingleLine(false);
-                    layout.textView.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4));
+                    layout.textView.setPadding(0, dp(4), 0, dp(4));
                     layout.imageView.setImageResource(R.drawable.msg_settings_premium);
                     Bulletin.make(this, layout, 3500).show();
 
@@ -227,7 +230,7 @@ public class ArchiveSettingsActivity extends BaseFragment implements Notificatio
                     cell.setCheckBoxIcon(0);
                 } else if (item.id == 7) {
                     checked = settings.archive_and_mute_new_noncontact_peers;
-                    cell.setCheckBoxIcon(getUserConfig().isPremium() || getMessagesController().autoarchiveAvailable ? 0 : R.drawable.permission_locked);
+                    cell.setCheckBoxIcon(getUserConfig().isPremium() || getMessagesController().config.autoarchiveAvailable.get() ? 0 : R.drawable.permission_locked);
                 } else {
                     return;
                 }
@@ -256,7 +259,7 @@ public class ArchiveSettingsActivity extends BaseFragment implements Notificatio
 
     @Override
     public boolean onFragmentCreate() {
-        getNotificationCenter().addObserver(this, NotificationCenter.privacyRulesUpdated);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
         return super.onFragmentCreate();
     }
 
@@ -301,5 +304,16 @@ public class ArchiveSettingsActivity extends BaseFragment implements Notificatio
         } else if (id == NotificationCenter.dialogFiltersUpdated) {
             updateItems(true);
         }
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    public void onInsets(int left, int top, int right, int bottom) {
+        listView.setPadding(0, 0, 0, bottom);
+        listView.setClipToPadding(false);
     }
 }

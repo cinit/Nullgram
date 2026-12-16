@@ -39,7 +39,6 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Parcelable;
 import android.text.Editable;
 import android.text.InputType;
@@ -99,6 +98,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.EmptyCell;
 import org.telegram.ui.Cells.FeaturedStickerSetInfoCell;
@@ -116,6 +116,7 @@ import org.telegram.ui.Stories.recorder.StoryEntry;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -129,7 +130,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
     public final static int STICKERS_MAX_COUNT = 120;
 
     public interface StickersAlertDelegate {
-        void onStickerSelected(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate);
+        void onStickerSelected(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate, int scheduleRepeatPeriod);
         boolean canSchedule();
         boolean isInScheduleMode();
     }
@@ -209,11 +210,11 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         }
 
         @Override
-        public void sendSticker(TLRPC.Document sticker, String query, Object parent, boolean notify, int scheduleDate) {
+        public void sendSticker(TLRPC.Document sticker, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
             if (delegate == null) {
                 return;
             }
-            delegate.onStickerSelected(sticker, query, parent, null, clearsInputField, notify, scheduleDate);
+            delegate.onStickerSelected(sticker, query, parent, null, clearsInputField, notify, scheduleDate, 0);
             dismiss();
         }
 
@@ -280,109 +281,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
 
         @Override
         public void editSticker(TLRPC.Document document) {
-            final ChatActivity chatActivity;
-            if (parentFragment instanceof ChatActivity) {
-                chatActivity = (ChatActivity) parentFragment;
-            } else {
-                chatActivity = null;
-            }
-            if (MessageObject.isStaticStickerDocument(document)) {
-                final ArrayList<Object> photos = new ArrayList<>();
-                File file = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(document, true);
-                if (file == null || !file.exists()) {
-                    return;
-                }
-                AndroidUtilities.runOnUIThread(() -> {
-                    final MediaController.PhotoEntry entry = new MediaController.PhotoEntry(0, 0, 0, file.getAbsolutePath(), 0, false, 0, 0, 0);
-                    photos.add(entry);
-                    PhotoViewer.getInstance().setParentActivity(parentFragment.getParentActivity(), resourcesProvider);
-                    PhotoViewer.getInstance().openPhotoForSelect(photos, 0, PhotoViewer.SELECT_TYPE_STICKER, false, new PhotoViewer.EmptyPhotoViewerProvider() {
-                        @Override
-                        public boolean allowCaption() {
-                            return false;
-                        }
-                    }, chatActivity);
-                    PhotoViewer.getInstance().enableStickerMode(document, false, null);
-                    ContentPreviewViewer.getInstance().setStickerSetForCustomSticker(stickerSet);
-                }, 300);
-            } else {
-                AndroidUtilities.runOnUIThread(() -> {
-                    File file = StoryEntry.makeCacheFile(currentAccount, "webp");
-                    int w = 512, h = 512;
-                    int maxSide;
-                    switch (SharedConfig.getDevicePerformanceClass()) {
-                        case SharedConfig.PERFORMANCE_CLASS_LOW:
-                            maxSide = 1280;
-                            break;
-                        default:
-                        case SharedConfig.PERFORMANCE_CLASS_AVERAGE:
-                            maxSide = 2560;
-                            break;
-                        case SharedConfig.PERFORMANCE_CLASS_HIGH:
-                            maxSide = 3840;
-                            break;
-                    }
-                    Size size = new Size(w, h);
-                    size.width = maxSide;
-                    size.height = (float) Math.floor(size.width * h / w);
-                    if (size.height > maxSide) {
-                        size.height = maxSide;
-                        size.width = (float) Math.floor(size.height * w / h);
-                    }
-                    Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                    try {
-                        b.compress(Bitmap.CompressFormat.WEBP, 100, new FileOutputStream(file));
-                    } catch (Throwable e) {
-                        FileLog.e(e);
-                    }
-                    b.recycle();
-
-                    ArrayList<Object> arrayList = new ArrayList<>();
-                    final MediaController.PhotoEntry entry = new MediaController.PhotoEntry(0, 0, 0, file.getAbsolutePath(), 0, false, 0, 0, 0);
-                    arrayList.add(entry);
-                    VideoEditedInfo.MediaEntity entity = new VideoEditedInfo.MediaEntity();
-                    entity.type = VideoEditedInfo.MediaEntity.TYPE_STICKER;
-                    entity.parentObject = stickerSet;
-                    entity.text = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(document, true).getAbsolutePath();
-                    entity.x = .5f - (float) Math.min(w, h) / w / 2f;
-                    entity.y = .5f - (float) Math.min(w, h) / h / 2f;
-                    entity.width = (float) Math.min(w, h) / w;
-                    entity.height = (float) Math.min(w, h) / h;
-                    float side = (float) Math.floor(size.width * 0.5);
-                    entity.viewWidth = (int) side;
-                    entity.viewHeight = (int) side;
-                    entity.scale = 2f;
-                    entity.document = document;
-                    if (MessageObject.isAnimatedStickerDocument(document, true) || MessageObject.isVideoStickerDocument(document)) {
-                        boolean isAnimatedSticker = MessageObject.isAnimatedStickerDocument(document, true);
-                        entity.subType |= isAnimatedSticker ? 1 : 4;
-                    }
-                    entry.mediaEntities = new ArrayList<>();
-                    entry.mediaEntities.add(entity);
-                    entry.averageDuration = 3000L;
-                    if (MessageObject.isAnimatedStickerDocument(document, true)) {
-                        File stickerFile = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(document, true);
-                        if (stickerFile != null) {
-                            try {
-                                entry.averageDuration = (long) (RLottieDrawable.getDuration(stickerFile.getAbsolutePath(), null) * 1000L);
-                            } catch (Exception e) {
-                                FileLog.e(e);
-                            }
-                        }
-                    } else if (MessageObject.isVideoStickerDocument(document)) {
-                        entry.averageDuration = (long) (MessageObject.getDocumentDuration(document) * 1000L);
-                    }
-                    PhotoViewer.getInstance().setParentActivity(parentFragment.getParentActivity(), resourcesProvider);
-                    PhotoViewer.getInstance().openPhotoForSelect(arrayList, 0, PhotoViewer.SELECT_TYPE_STICKER, false, new PhotoViewer.EmptyPhotoViewerProvider() {
-                        @Override
-                        public boolean allowCaption() {
-                            return false;
-                        }
-                    }, chatActivity);
-                    PhotoViewer.getInstance().enableStickerMode(document, true, null);
-                    ContentPreviewViewer.getInstance().setStickerSetForCustomSticker(stickerSet);
-                }, 300);
-            }
+            StickersAlert.editSticker(parentFragment, stickerSet, document);
         }
 
         @Override
@@ -403,6 +302,122 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
             return 0;
         }
     };
+
+    public static void editSticker(BaseFragment parentFragment, TLRPC.TL_messages_stickerSet stickerSet, TLRPC.Document document) {
+        if (parentFragment == null) return;
+        final ChatActivity chatActivity;
+        if (parentFragment instanceof ChatActivity) {
+            chatActivity = (ChatActivity) parentFragment;
+        } else {
+            chatActivity = null;
+        }
+        final boolean creator = stickerSet != null && stickerSet.set != null && stickerSet.set.creator;
+        if (MessageObject.isStaticStickerDocument(document)) {
+            final ArrayList<Object> photos = new ArrayList<>();
+            File file = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(document, true);
+            if (file == null || !file.exists()) {
+                return;
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                final MediaController.PhotoEntry entry = new MediaController.PhotoEntry(0, 0, 0, file.getAbsolutePath(), 0, false, 0, 0, 0);
+                photos.add(entry);
+                PhotoViewer.getInstance().setParentActivity(parentFragment.getParentActivity(), parentFragment.getResourceProvider());
+                PhotoViewer.getInstance().openPhotoForSelect(photos, 0, PhotoViewer.SELECT_TYPE_STICKER, false, new PhotoViewer.EmptyPhotoViewerProvider() {
+                    @Override
+                    public boolean allowCaption() {
+                        return false;
+                    }
+                    @Override
+                    public boolean isEditingSticker() {
+                        return true;
+                    }
+                }, chatActivity);
+                PhotoViewer.getInstance().enableStickerMode(document, creator ? document : null, false, null);
+                ContentPreviewViewer.getInstance().setStickerSetForCustomSticker(creator ? stickerSet : null);
+            }, 300);
+        } else {
+            AndroidUtilities.runOnUIThread(() -> {
+                File file = StoryEntry.makeCacheFile(parentFragment.getCurrentAccount(), "webp");
+                int w = 512, h = 512;
+                int maxSide;
+                switch (SharedConfig.getDevicePerformanceClass()) {
+                    case SharedConfig.PERFORMANCE_CLASS_LOW:
+                        maxSide = 1280;
+                        break;
+                    default:
+                    case SharedConfig.PERFORMANCE_CLASS_AVERAGE:
+                        maxSide = 2560;
+                        break;
+                    case SharedConfig.PERFORMANCE_CLASS_HIGH:
+                        maxSide = 3840;
+                        break;
+                }
+                Size size = new Size(w, h);
+                size.width = maxSide;
+                size.height = (float) Math.floor(size.width * h / w);
+                if (size.height > maxSide) {
+                    size.height = maxSide;
+                    size.width = (float) Math.floor(size.height * w / h);
+                }
+                Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                try {
+                    b.compress(Bitmap.CompressFormat.WEBP, 100, new FileOutputStream(file));
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+                b.recycle();
+
+                ArrayList<Object> arrayList = new ArrayList<>();
+                final MediaController.PhotoEntry entry = new MediaController.PhotoEntry(0, 0, 0, file.getAbsolutePath(), 0, false, 0, 0, 0);
+                arrayList.add(entry);
+                VideoEditedInfo.MediaEntity entity = new VideoEditedInfo.MediaEntity();
+                entity.type = VideoEditedInfo.MediaEntity.TYPE_STICKER;
+                entity.parentObject = stickerSet;
+                entity.text = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(document, true).getAbsolutePath();
+                entity.x = .5f - (float) Math.min(w, h) / w / 2f;
+                entity.y = .5f - (float) Math.min(w, h) / h / 2f;
+                entity.width = (float) Math.min(w, h) / w;
+                entity.height = (float) Math.min(w, h) / h;
+                float side = (float) Math.floor(size.width * 0.5);
+                entity.viewWidth = (int) side;
+                entity.viewHeight = (int) side;
+                entity.scale = 2f;
+                entity.document = document;
+                if (MessageObject.isAnimatedStickerDocument(document, true) || MessageObject.isVideoStickerDocument(document)) {
+                    boolean isAnimatedSticker = MessageObject.isAnimatedStickerDocument(document, true);
+                    entity.subType |= isAnimatedSticker ? 1 : 4;
+                }
+                entry.mediaEntities = new ArrayList<>();
+                entry.mediaEntities.add(entity);
+                entry.averageDuration = 3000L;
+                if (MessageObject.isAnimatedStickerDocument(document, true)) {
+                    File stickerFile = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(document, true);
+                    if (stickerFile != null) {
+                        try {
+                            entry.averageDuration = (long) (RLottieNative.getDuration(stickerFile.getAbsolutePath(), null) * 1000L);
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+                    }
+                } else if (MessageObject.isVideoStickerDocument(document)) {
+                    entry.averageDuration = (long) (MessageObject.getDocumentDuration(document) * 1000L);
+                }
+                PhotoViewer.getInstance().setParentActivity(parentFragment.getParentActivity(), parentFragment.getResourceProvider());
+                PhotoViewer.getInstance().openPhotoForSelect(arrayList, 0, PhotoViewer.SELECT_TYPE_STICKER, false, new PhotoViewer.EmptyPhotoViewerProvider() {
+                    @Override
+                    public boolean allowCaption() {
+                        return false;
+                    }
+                    @Override
+                    public boolean isEditingSticker() {
+                        return true;
+                    }
+                }, chatActivity);
+                PhotoViewer.getInstance().enableStickerMode(document, creator ? document : null, true, null);
+                ContentPreviewViewer.getInstance().setStickerSetForCustomSticker(creator ? stickerSet : null);
+            }, 300);
+        }
+    }
 
     public StickersAlert(Context context, Object parentObject, TLObject object, Theme.ResourcesProvider resourcesProvider) {
         super(context, false, resourcesProvider);
@@ -610,43 +625,41 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                     reqId = 0;
                     if (error == null) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                            Transition addTarget = new Transition() {
+                        Transition addTarget = new Transition() {
 
-                                @Override
-                                public void captureStartValues(TransitionValues transitionValues) {
-                                    transitionValues.values.put("start", true);
-                                    transitionValues.values.put("offset", containerView.getTop() + scrollOffsetY);
-                                }
+                            @Override
+                            public void captureStartValues(TransitionValues transitionValues) {
+                                transitionValues.values.put("start", true);
+                                transitionValues.values.put("offset", containerView.getTop() + scrollOffsetY);
+                            }
 
-                                @Override
-                                public void captureEndValues(TransitionValues transitionValues) {
-                                    transitionValues.values.put("start", false);
-                                    transitionValues.values.put("offset", containerView.getTop() + scrollOffsetY);
-                                }
+                            @Override
+                            public void captureEndValues(TransitionValues transitionValues) {
+                                transitionValues.values.put("start", false);
+                                transitionValues.values.put("offset", containerView.getTop() + scrollOffsetY);
+                            }
 
-                                @Override
-                                public Animator createAnimator(ViewGroup sceneRoot, TransitionValues startValues, TransitionValues endValues) {
-                                    int scrollOffsetY = StickersAlert.this.scrollOffsetY;
-                                    int startValue = (int) startValues.values.get("offset") - (int) endValues.values.get("offset");
-                                    final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-                                    animator.setDuration(250);
-                                    animator.addUpdateListener(a -> {
-                                        float fraction = a.getAnimatedFraction();
-                                        gridView.setAlpha(fraction);
-                                        titleTextView.setAlpha(fraction);
-                                        if (startValue != 0) {
-                                            int value = (int) (startValue * (1f - fraction));
-                                            setScrollOffsetY(scrollOffsetY + value);
-                                            gridView.setTranslationY(value);
-                                        }
-                                    });
-                                    return animator;
-                                }
-                            };
-                            addTarget.addTarget(containerView);
-                            TransitionManager.beginDelayedTransition(container, addTarget);
-                        }
+                            @Override
+                            public Animator createAnimator(ViewGroup sceneRoot, TransitionValues startValues, TransitionValues endValues) {
+                                int scrollOffsetY = StickersAlert.this.scrollOffsetY;
+                                int startValue = (int) startValues.values.get("offset") - (int) endValues.values.get("offset");
+                                final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+                                animator.setDuration(250);
+                                animator.addUpdateListener(a -> {
+                                    float fraction = a.getAnimatedFraction();
+                                    gridView.setAlpha(fraction);
+                                    titleTextView.setAlpha(fraction);
+                                    if (startValue != 0) {
+                                        int value = (int) (startValue * (1f - fraction));
+                                        setScrollOffsetY(scrollOffsetY + value);
+                                        gridView.setTranslationY(value);
+                                    }
+                                });
+                                return animator;
+                            }
+                        };
+                        addTarget.addTarget(containerView);
+                        TransitionManager.beginDelayedTransition(container, addTarget);
                         optionsButton.setVisibility(View.VISIBLE);
                         stickerSet = (TLRPC.TL_messages_stickerSet) response;
                         mediaDataController.putStickerSet(stickerSet, false);
@@ -734,11 +747,9 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 int height = MeasureSpec.getSize(heightMeasureSpec);
-                if (Build.VERSION.SDK_INT >= 21) {
-                    ignoreLayout = true;
-                    setPadding(backgroundPaddingLeft, AndroidUtilities.statusBarHeight, backgroundPaddingLeft, 0);
-                    ignoreLayout = false;
-                }
+                ignoreLayout = true;
+                setPadding(backgroundPaddingLeft, AndroidUtilities.statusBarHeight, backgroundPaddingLeft, 0);
+                ignoreLayout = false;
                 if (isEmoji()) {
                     int width = gridView.getMeasuredWidth();
                     if (width == 0) {
@@ -829,19 +840,17 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 int top = scrollOffsetY - backgroundPaddingTop - AndroidUtilities.dp(13);
                 int statusBarHeight = 0;
                 float radProgress = 1.0f;
-                if (Build.VERSION.SDK_INT >= 21) {
-                    top += AndroidUtilities.statusBarHeight;
-                    y += AndroidUtilities.statusBarHeight;
+                top += AndroidUtilities.statusBarHeight;
+                y += AndroidUtilities.statusBarHeight;
 
-                    if (fullHeight) {
-                        if (top + backgroundPaddingTop < AndroidUtilities.statusBarHeight * 2) {
-                            int diff = Math.min(AndroidUtilities.statusBarHeight, AndroidUtilities.statusBarHeight * 2 - top - backgroundPaddingTop);
-                            top -= diff;
-                            radProgress = 1.0f - Math.min(1.0f, (diff * 2) / (float) AndroidUtilities.statusBarHeight);
-                        }
-                        if (top + backgroundPaddingTop < AndroidUtilities.statusBarHeight) {
-                            statusBarHeight = Math.min(AndroidUtilities.statusBarHeight, AndroidUtilities.statusBarHeight - top - backgroundPaddingTop);
-                        }
+                if (fullHeight) {
+                    if (top + backgroundPaddingTop < AndroidUtilities.statusBarHeight * 2) {
+                        int diff = Math.min(AndroidUtilities.statusBarHeight, AndroidUtilities.statusBarHeight * 2 - top - backgroundPaddingTop);
+                        top -= diff;
+                        radProgress = 1.0f - Math.min(1.0f, (diff * 2) / (float) AndroidUtilities.statusBarHeight);
+                    }
+                    if (top + backgroundPaddingTop < AndroidUtilities.statusBarHeight) {
+                        statusBarHeight = Math.min(AndroidUtilities.statusBarHeight, AndroidUtilities.statusBarHeight - top - backgroundPaddingTop);
                     }
                 }
 
@@ -875,7 +884,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         FrameLayout.LayoutParams frameLayoutParams = new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, AndroidUtilities.getShadowHeight(), Gravity.TOP | Gravity.LEFT);
         frameLayoutParams.topMargin = dp(48);
         shadow[0] = new View(context);
-        shadow[0].setBackgroundColor(getThemedColor(Theme.key_dialogShadowLine));
+        ThemeBind.backgroundColor(shadow[0], Theme.key_dialogShadowLine, resourcesProvider);
         shadow[0].setAlpha(0.0f);
         shadow[0].setVisibility(View.INVISIBLE);
         shadow[0].setTag(1);
@@ -1002,7 +1011,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         gridView.setPadding(dp(10), 0, dp(10), 0);
         gridView.setClipToPadding(false);
         gridView.setEnabled(true);
-        gridView.setGlowColor(getThemedColor(Theme.key_dialogScrollGlow));
+        ThemeBind.listGlowColor(gridView, Theme.key_dialogScrollGlow, resourcesProvider);
 
         gridView.setOnTouchListener((v, event) -> {
             if (isEditModeEnabled) {
@@ -1110,9 +1119,9 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         titleTextView = new LinkSpanDrawable.LinksTextView(context);
         titleTextView.setLines(1);
         titleTextView.setSingleLine(true);
-        titleTextView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        ThemeBind.textColor(titleTextView, Theme.key_dialogTextBlack, resourcesProvider);
         titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-        titleTextView.setLinkTextColor(getThemedColor(Theme.key_dialogTextLink));
+        ThemeBind.linkTextColor(titleTextView, Theme.key_dialogTextLink, resourcesProvider);
         titleTextView.setEllipsize(TextUtils.TruncateAt.END);
         titleTextView.setPadding(dp(18), dp(6), dp(18), dp(6));
         titleTextView.setGravity(Gravity.CENTER_VERTICAL);
@@ -1123,7 +1132,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         optionsButton.setLongClickEnabled(false);
         optionsButton.setSubMenuOpenSide(2);
         optionsButton.setIcon(R.drawable.ic_ab_other);
-        optionsButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_player_actionBarSelector), 1));
+        ThemeBind.selectorBackground(optionsButton, Theme.createSelectorDrawable(getThemedColor(Theme.key_player_actionBarSelector), 1), null, ThemeBind.of(Theme.key_player_actionBarSelector), resourcesProvider);
         containerView.addView(optionsButton, LayoutHelper.createFrame(40, 40, Gravity.TOP | Gravity.RIGHT, 0, 5, 5, 0));
         optionsButton.addSubItem(1, R.drawable.msg_share, LocaleController.getString("StickersShare", R.string.StickersShare));
         optionsButton.addSubItem(2, R.drawable.msg_link, LocaleController.getString("CopyLink", R.string.CopyLink));
@@ -1143,12 +1152,12 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         frameLayoutParams = new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, AndroidUtilities.getShadowHeight(), Gravity.BOTTOM | Gravity.LEFT);
         frameLayoutParams.bottomMargin = dp(48);
         shadow[1] = new View(context);
-        shadow[1].setBackgroundColor(getThemedColor(Theme.key_dialogShadowLine));
+        ThemeBind.backgroundColor(shadow[1], Theme.key_dialogShadowLine, resourcesProvider);
         containerView.addView(shadow[1], frameLayoutParams);
 
         pickerBottomLayout = new AnimatedTextView(context);
-        pickerBottomLayout.setBackground(Theme.createSelectorWithBackgroundDrawable(getThemedColor(Theme.key_dialogBackground), getThemedColor(Theme.key_listSelector)));
-        pickerBottomLayout.setTextColor(getThemedColor(buttonTextColorKey = Theme.key_dialogTextBlue2));
+        ThemeBind.selectorBackground(pickerBottomLayout, Theme.createSelectorWithBackgroundDrawable(getThemedColor(Theme.key_dialogBackground), getThemedColor(Theme.key_listSelector)), ThemeBind.of(Theme.key_dialogBackground), ThemeBind.of(Theme.key_listSelector), resourcesProvider);
+        ThemeBind.textColor(pickerBottomLayout, buttonTextColorKey = Theme.key_dialogTextBlue2, resourcesProvider);
         pickerBottomLayout.setTextSize(dp(14));
         pickerBottomLayout.setPadding(dp(18), 0, dp(18), 0);
         pickerBottomLayout.setTypeface(AndroidUtilities.bold());
@@ -1158,7 +1167,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         pickerBottomFrameLayout.addView(pickerBottomLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48));
         containerView.addView(pickerBottomFrameLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.BOTTOM));
 
-        premiumButtonView = new PremiumButtonView(context, false, resourcesProvider);
+        premiumButtonView = new PremiumButtonView(context, dp(24), false, resourcesProvider);
         premiumButtonView.setIcon(R.raw.unlock_icon);
         premiumButtonView.setVisibility(View.INVISIBLE);
         containerView.addView(premiumButtonView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, 8, 0, 8, 8));
@@ -1181,8 +1190,8 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
 
         previewSendButton = new TextView(context);
         previewSendButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        previewSendButton.setTextColor(getThemedColor(Theme.key_dialogTextBlue2));
-        previewSendButton.setBackground(Theme.createSelectorWithBackgroundDrawable(getThemedColor(Theme.key_dialogBackground), getThemedColor(Theme.key_listSelector)));
+        ThemeBind.textColor(previewSendButton, Theme.key_dialogTextBlue2, resourcesProvider);
+        ThemeBind.selectorBackground(previewSendButton, Theme.createSelectorWithBackgroundDrawable(getThemedColor(Theme.key_dialogBackground), getThemedColor(Theme.key_listSelector)), ThemeBind.of(Theme.key_dialogBackground), ThemeBind.of(Theme.key_listSelector), resourcesProvider);
         previewSendButton.setGravity(Gravity.CENTER);
         previewSendButton.setPadding(dp(29), 0, dp(29), 0);
         previewSendButton.setTypeface(AndroidUtilities.bold());
@@ -1193,7 +1202,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 hidePreview();
                 selectedStickerPath = null;
             } else {
-                delegate.onStickerSelected(selectedSticker, null, stickerSet, null, clearsInputField, true, 0);
+                delegate.onStickerSelected(selectedSticker, null, stickerSet, null, clearsInputField, true, 0, 0);
                 dismiss();
             }
         });
@@ -1201,15 +1210,15 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         frameLayoutParams = new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, AndroidUtilities.getShadowHeight(), Gravity.BOTTOM | Gravity.LEFT);
         frameLayoutParams.bottomMargin = dp(48);
         previewSendButtonShadow = new View(context);
-        previewSendButtonShadow.setBackgroundColor(getThemedColor(Theme.key_dialogShadowLine));
+        ThemeBind.backgroundColor(previewSendButtonShadow, Theme.key_dialogShadowLine, resourcesProvider);
         stickerPreviewLayout.addView(previewSendButtonShadow, frameLayoutParams);
 
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
         if (importingStickers != null) {
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.fileUploaded);
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.fileUploadFailed);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fileUploaded);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fileUploadFailed);
         }
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.stickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.stickersDidLoad);
 
         updateFields();
         updateSendButton();
@@ -1247,8 +1256,8 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 backItem.setOnClickListener(view -> optionsButton.getPopupLayout().getSwipeBack().closeForeground());
                 ActionBarMenuSubItem deleteForeverItem = ActionBarMenuItem.addItem(moreDeleteOptions, 0, LocaleController.getString(R.string.StickersDeleteForEveryone), false, resourcesProvider);
                 int redColor = getThemedColor(Theme.key_text_RedBold);
-                deleteForeverItem.setColors(redColor, redColor);
-                deleteForeverItem.setSelectorColor(Theme.multAlpha(redColor, .1f));
+                deleteForeverItem.setColorKeys(Theme.key_text_RedBold, Theme.key_text_RedBold);
+                deleteForeverItem.setSelectorColorKey(Theme.key_text_RedBold, .1f);
                 ActionBarMenuSubItem deleteForMe = ActionBarMenuItem.addItem(moreDeleteOptions, 0, LocaleController.getString(R.string.StickersRemoveForMe), false, resourcesProvider);
                 deleteForMe.setOnClickListener(v -> {
                     optionsButton.closeSubMenu();
@@ -1290,7 +1299,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         int size = (int) (Math.min(AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y) / 2 / AndroidUtilities.density);
         if (importingStickers != null) {
             previewSendButton.setText(LocaleController.getString(R.string.ImportStickersRemove));
-            previewSendButton.setTextColor(getThemedColor(Theme.key_text_RedBold));
+            ThemeBind.textColor(previewSendButton, Theme.key_text_RedBold, resourcesProvider);
             stickerImageView.setLayoutParams(LayoutHelper.createFrame(size, size, Gravity.CENTER, 0, 0, 0, 30));
             stickerEmojiTextView.setLayoutParams(LayoutHelper.createFrame(size, size, Gravity.CENTER, 0, 0, 0, 30));
             previewSendButton.setVisibility(View.VISIBLE);
@@ -1670,7 +1679,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
 
         TextView textView = new TextView(context);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        textView.setTextColor(getThemedColor(Theme.key_dialogTextHint));
+        ThemeBind.textColor(textView, Theme.key_dialogTextHint, resourcesProvider);
         textView.setMaxLines(1);
         textView.setLines(1);
         textView.setText("t.me/addstickers/");
@@ -1684,16 +1693,16 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
 
         EditTextBoldCursor editText = new EditTextBoldCursor(context);
         editText.setBackground(null);
-        editText.setLineColors(Theme.getColor(Theme.key_dialogInputField), Theme.getColor(Theme.key_dialogInputFieldActivated), Theme.getColor(Theme.key_text_RedBold));
+        ThemeBind.lineColors(editText, Theme.key_dialogInputField, Theme.key_dialogInputFieldActivated, Theme.key_text_RedBold);
         editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        editText.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        ThemeBind.textColor(editText, Theme.key_dialogTextBlack, resourcesProvider);
         editText.setMaxLines(1);
         editText.setLines(1);
         editText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         editText.setGravity(Gravity.LEFT | Gravity.TOP);
         editText.setSingleLine(true);
         editText.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        editText.setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        ThemeBind.cursorColor(editText, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         editText.setCursorSize(dp(20));
         editText.setCursorWidth(1.5f);
         editText.setPadding(0, dp(4), 0, 0);
@@ -1731,7 +1740,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         message.setText(AndroidUtilities.replaceTags(LocaleController.getString(R.string.ImportStickersEnterNameInfo)));
         message.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         message.setPadding(dp(23), dp(12), dp(23), dp(6));
-        message.setTextColor(getThemedColor(Theme.key_dialogTextGray2));
+        ThemeBind.textColor(message, Theme.key_dialogTextGray2, resourcesProvider);
         linearLayout.addView(message, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         final AlertDialog alertDialog = builder.create();
@@ -1794,7 +1803,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
     private void checkUrlAvailable(TextView message, String text, boolean forceAvailable) {
         if (forceAvailable) {
             message.setText(LocaleController.getString(R.string.ImportStickersLinkAvailable));
-            message.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGreenText));
+            ThemeBind.textColor(message, Theme.key_windowBackgroundWhiteGreenText, resourcesProvider);
             lastNameAvailable = true;
             lastCheckName = text;
             return;
@@ -1809,38 +1818,38 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         }
         if (TextUtils.isEmpty(text)) {
             message.setText(LocaleController.getString(R.string.ImportStickersEnterUrlInfo));
-            message.setTextColor(getThemedColor(Theme.key_dialogTextGray2));
+            ThemeBind.textColor(message, Theme.key_dialogTextGray2, resourcesProvider);
             return;
         }
         lastNameAvailable = false;
         if (text != null) {
             if (text.startsWith("_") || text.endsWith("_")) {
                 message.setText(LocaleController.getString(R.string.ImportStickersLinkInvalid));
-                message.setTextColor(getThemedColor(Theme.key_text_RedRegular));
+                ThemeBind.textColor(message, Theme.key_text_RedRegular, resourcesProvider);
                 return;
             }
             for (int a = 0, N = text.length(); a < N; a++) {
                 char ch = text.charAt(a);
                 if (!(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch == '_')) {
                     message.setText(LocaleController.getString(R.string.ImportStickersEnterUrlInfo));
-                    message.setTextColor(getThemedColor(Theme.key_text_RedRegular));
+                    ThemeBind.textColor(message, Theme.key_text_RedRegular, resourcesProvider);
                     return;
                 }
             }
         }
         if (text == null || text.length() < 5) {
             message.setText(LocaleController.getString(R.string.ImportStickersLinkInvalidShort));
-            message.setTextColor(getThemedColor(Theme.key_text_RedRegular));
+            ThemeBind.textColor(message, Theme.key_text_RedRegular, resourcesProvider);
             return;
         }
         if (text.length() > 32) {
             message.setText(LocaleController.getString(R.string.ImportStickersLinkInvalidLong));
-            message.setTextColor(getThemedColor(Theme.key_text_RedRegular));
+            ThemeBind.textColor(message, Theme.key_text_RedRegular, resourcesProvider);
             return;
         }
 
         message.setText(LocaleController.getString(R.string.ImportStickersLinkChecking));
-        message.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText8));
+        ThemeBind.textColor(message, Theme.key_windowBackgroundWhiteGrayText8, resourcesProvider);
         lastCheckName = text;
         checkRunnable = () -> {
             TLRPC.TL_stickers_checkShortName req = new TLRPC.TL_stickers_checkShortName();
@@ -1850,11 +1859,11 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 if (lastCheckName != null && lastCheckName.equals(text)) {
                     if (error == null && response instanceof TLRPC.TL_boolTrue) {
                         message.setText(LocaleController.getString(R.string.ImportStickersLinkAvailable));
-                        message.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGreenText));
+                        ThemeBind.textColor(message, Theme.key_windowBackgroundWhiteGreenText, resourcesProvider);
                         lastNameAvailable = true;
                     } else {
                         message.setText(LocaleController.getString(R.string.ImportStickersLinkTaken));
-                        message.setTextColor(getThemedColor(Theme.key_text_RedRegular));
+                        ThemeBind.textColor(message, Theme.key_text_RedRegular, resourcesProvider);
                         lastNameAvailable = false;
                     }
                 }
@@ -2105,7 +2114,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
 
     private void setButton(View.OnClickListener onClickListener, String title, int colorKey, int backgroundColorKey, int backgroundSelectorColorKey) {
         if (colorKey >= 0) {
-            pickerBottomLayout.setTextColor(getThemedColor(buttonTextColorKey = colorKey));
+            ThemeBind.textColor(pickerBottomLayout, buttonTextColorKey = colorKey, resourcesProvider);
         }
         pickerBottomLayout.setText(title, false);
         pickerBottomLayout.setOnClickListener(onClickListener);
@@ -2117,15 +2126,15 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         if (onClickListener == null) {
             pickerBottomLayout.setAlpha(0f);
         } else if (backgroundColorKey >= 0 && backgroundSelectorColorKey >= 0) {
-            pickerBottomLayout.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(6), getThemedColor(backgroundColorKey), getThemedColor(backgroundSelectorColorKey)));
-            pickerBottomFrameLayout.setBackgroundColor(getThemedColor(Theme.key_dialogBackground));
+            ThemeBind.selectorBackground(pickerBottomLayout, Theme.createSimpleSelectorRoundRectDrawable(dp(24), getThemedColor(backgroundColorKey), getThemedColor(backgroundSelectorColorKey)), ThemeBind.of(backgroundColorKey), ThemeBind.of(backgroundSelectorColorKey), resourcesProvider);
+            ThemeBind.backgroundColor(pickerBottomFrameLayout, Theme.key_dialogBackground, resourcesProvider);
             params.leftMargin = params.topMargin = params.rightMargin = params.bottomMargin = dp(8);
             emptyParams.bottomMargin = gridParams.bottomMargin = shadowParams.bottomMargin = dp(64);
             if (pickerBottomLayout.getAlpha() < 1f) {
                 pickerBottomLayout.animate().alpha(1f).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).setDuration(240).start();
             }
         } else {
-            pickerBottomLayout.setBackground(Theme.createSelectorWithBackgroundDrawable(getThemedColor(Theme.key_dialogBackground), Theme.multAlpha(getThemedColor(Theme.key_text_RedBold), .1f)));
+            ThemeBind.selectorBackground(pickerBottomLayout, Theme.createSelectorWithBackgroundDrawable(getThemedColor(Theme.key_dialogBackground), Theme.multAlpha(getThemedColor(Theme.key_text_RedBold), .1f)), ThemeBind.of(Theme.key_dialogBackground), ThemeBind.multAlpha(Theme.key_text_RedBold, .1f), resourcesProvider);
             pickerBottomFrameLayout.setBackgroundColor(Color.TRANSPARENT);
             params.leftMargin = params.topMargin = params.rightMargin = params.bottomMargin = 0;
             emptyParams.bottomMargin = gridParams.bottomMargin = shadowParams.bottomMargin = dp(48);
@@ -2149,6 +2158,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
     }
 
     private List<ThemeDescription> animatingDescriptions;
+    private int lastDeleteRightIconColor;
 
     public void updateColors(boolean applyDescriptions) {
         adapter.updateColors();
@@ -2166,7 +2176,8 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
             int redColor = getThemedColor(Theme.key_text_RedBold);
             deleteItem.setColors(redColor, redColor);
             deleteItem.setSelectorColor(Theme.multAlpha(redColor, .1f));
-            if (deleteItem.getRightIcon() != null) {
+            if (deleteItem.getRightIcon() != null && redColor != lastDeleteRightIconColor) {
+                lastDeleteRightIconColor = redColor;
                 deleteItem.getRightIcon().setColorFilter(redColor);
             }
         }
@@ -2199,31 +2210,17 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
 
         adapter.getThemeDescriptions(descriptions, delegate);
 
-        descriptions.add(new ThemeDescription(shadow[0], ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_dialogShadowLine));
-        descriptions.add(new ThemeDescription(shadow[1], ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_dialogShadowLine));
-        descriptions.add(new ThemeDescription(gridView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_dialogScrollGlow));
-        descriptions.add(new ThemeDescription(titleTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_dialogTextBlack));
         if (descriptionTextView != null) {
             descriptions.add(new ThemeDescription(descriptionTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_chat_emojiPanelTrendingDescription));
         }
-        descriptions.add(new ThemeDescription(titleTextView, ThemeDescription.FLAG_LINKCOLOR, null, null, null, null, Theme.key_dialogTextLink));
         descriptions.add(new ThemeDescription(optionsButton, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_player_actionBarSelector));
         descriptions.add(new ThemeDescription(pickerBottomLayout, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_dialogBackground));
         descriptions.add(new ThemeDescription(pickerBottomLayout, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_listSelector));
         descriptions.add(new ThemeDescription(pickerBottomLayout, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, buttonTextColorKey));
-        descriptions.add(new ThemeDescription(previewSendButton, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_dialogTextBlue2));
         descriptions.add(new ThemeDescription(previewSendButton, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_dialogBackground));
         descriptions.add(new ThemeDescription(previewSendButton, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_listSelector));
-        descriptions.add(new ThemeDescription(previewSendButtonShadow, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_dialogShadowLine));
 
-        descriptions.add(new ThemeDescription(null, 0, null, null, null, delegate, Theme.key_dialogLinkSelection));
-        descriptions.add(new ThemeDescription(null, 0, null, null, null, delegate, Theme.key_dialogBackground));
 
-        descriptions.add(new ThemeDescription(null, 0, null, null, null, delegate, Theme.key_sheet_other));
-        descriptions.add(new ThemeDescription(null, 0, null, null, null, delegate, Theme.key_actionBarDefaultSubmenuItem));
-        descriptions.add(new ThemeDescription(null, 0, null, null, null, delegate, Theme.key_actionBarDefaultSubmenuItemIcon));
-        descriptions.add(new ThemeDescription(null, 0, null, null, null, delegate, Theme.key_dialogButtonSelector));
-        descriptions.add(new ThemeDescription(null, 0, null, null, null, delegate, Theme.key_actionBarDefaultSubmenuBackground));
 
         return descriptions;
     }
@@ -2397,14 +2394,6 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         }
 
         public void updateColors() {
-            if (stickerSetCovereds != null) {
-                for (int i = 0, size = gridView.getChildCount(); i < size; i++) {
-                    final View child = gridView.getChildAt(i);
-                    if (child instanceof FeaturedStickerSetInfoCell) {
-                        ((FeaturedStickerSetInfoCell) child).updateColors();
-                    }
-                }
-            }
         }
 
         public void getThemeDescriptions(List<ThemeDescription> descriptions, ThemeDescription.ThemeDescriptionDelegate delegate) {
@@ -2465,14 +2454,33 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         masterDismissListener = listener;
     }
 
-    private static class AddStickerBtnView extends FrameLayout {
+    private static class AddStickerBtnView extends FrameLayout implements Theme.Colorable {
+
+        private Theme.ResourcesProvider resourcesProvider;
+        private Drawable circle;
+        private View btnView;
+
+        @Override
+        public void updateColors() {
+            try {
+                if (circle != null) {
+                    Theme.setDrawableColor(circle, Theme.multAlpha(Theme.getColor(Theme.key_chat_emojiPanelIcon, resourcesProvider), .12f));
+                    if (btnView != null) {
+                        btnView.invalidate();
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
 
         public AddStickerBtnView(Context context, Theme.ResourcesProvider resourcesProvider) {
             super(context);
-            View btnView = new View(context);
-            Drawable circle = Theme.createRoundRectDrawable(dp(28), Theme.multAlpha(Theme.getColor(Theme.key_chat_emojiPanelIcon, resourcesProvider), .12f));
+            this.resourcesProvider = resourcesProvider;
+            View btnView = this.btnView = new View(context);
+            Drawable circle = this.circle = Theme.createRoundRectDrawable(dp(28), Theme.multAlpha(Theme.getColor(Theme.key_chat_emojiPanelIcon, resourcesProvider), .12f));
             Drawable drawable = context.getResources().getDrawable(R.drawable.filled_add_sticker).mutate();
-            drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_emojiPanelIcon, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.drawableColorFilter(this, drawable, Theme.key_chat_emojiPanelIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             CombinedDrawable combinedDrawable = new CombinedDrawable(circle, drawable);
             combinedDrawable.setCustomSize(dp(56), dp(56));
             combinedDrawable.setIconSize(dp(24), dp(24));
@@ -2611,5 +2619,41 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
             translateXAnimators.clear();
             rotateAnimators.clear();
         }
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        updateColors();
+        updateBackgroundThemeColor();
+    }
+
+    private int lastSheetBackgroundColor;
+
+    private void updateBackgroundThemeColor() {
+        try {
+            final int background = getThemedColor(Theme.key_dialogBackground);
+            if (shadowDrawable != null && background != lastSheetBackgroundColor) {
+                lastSheetBackgroundColor = background;
+                setBackgroundColor(background);
+            }
+            if (containerView != null) {
+                containerView.invalidate();
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_actionBarDefaultSubmenuBackground);
+        keys.add(Theme.key_dialogButtonSelector);
+        keys.add(Theme.key_actionBarDefaultSubmenuItemIcon);
+        keys.add(Theme.key_actionBarDefaultSubmenuItem);
+        keys.add(Theme.key_sheet_other);
+        keys.add(Theme.key_dialogLinkSelection);
     }
 }

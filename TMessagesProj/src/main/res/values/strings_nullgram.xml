@@ -155,6 +155,7 @@
     <string name="AvatarAsBackground">Profile picture as background</string>
     <string name="BlurAvatarBackground">Blur profile picture</string>
     <string name="DarkenAvatarBackground">Darken profile picture</string>
+    <string name="forceChatBlur">Force chat blur</string>
     <string name="hideTimeForSticker">Hide Time For Sticker</string>
     <string name="showMessageID">Show Message ID</string>
     <string name="hideQuickSendMediaBottom">Hide Quick Send Media Bottom</string>
@@ -349,7 +350,7 @@
     <string name="SaveToDownloadCount_many">Saving %1$d files to Download</string>
     <string name="SaveToDownloadCount_other">Saving %1$d files to Download</string>
   <string name="InvalidPattern">Invalid Pattern</string>
-  <string name="sendLargePhoto">Send large photo</string>
+  <string name="takeGifAsVideo">Take GIF as video</string>
   <string name="Details">Details</string>
   <string name="DontAskAgain">Don\'t ask again</string>
     <string name="NoFilesFound">No files found</string>
@@ -358,4 +359,12 @@
     <string name="FileUploadLimit">File must not exceed %1$s</string>
     <string name="ViewStats">View stats</string>
     <string name="NoFilesFoundInfo">No results for **%1$s** in the current folder.</string>
+    <string name="ResetSettings">Reset Settings</string>
+    <string name="ResetSettingsAlert">Are you sure you want to reset all Nullgram settings?</string>
+    <string name="customSavePath">Custom Storage Path</string>
+    <string name="AlwaysShowDownloadIcon">Always Show Download Icon</string>
+    <string name="hideSideShareButton">Hide side share button</string>
+    <string name="disableAiEditor">Disable Ai Editor</string>
+    <string name="disableProfileAvatarBlur">Disable Profile Avatar Blur</string>
+    <string name="sendLargeVideo">Send large video</string>
 </resources>

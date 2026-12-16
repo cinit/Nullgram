@@ -34,7 +34,7 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.MotionBackgroundDrawable;
 import org.telegram.ui.GroupCallActivity;
 import org.webrtc.RendererCommon;
-import org.webrtc.TextureViewRenderer;
+import org.telegram.messenger.voip.render.TextureViewRenderer;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -332,7 +332,7 @@ public class VoIPTextureView extends FrameLayout {
     public void saveCameraLastBitmap() {
         Bitmap bitmap = renderer.getBitmap(150, 150);
         if (bitmap != null && bitmap.getPixel(0, 0) != 0) {
-            Utilities.blurBitmap(bitmap, 3, 1, bitmap.getWidth(), bitmap.getHeight(), bitmap.getRowBytes());
+            Utilities.blurBitmap(bitmap, 3);
             try {
                 File file = new File(ApplicationLoader.getFilesDirFixed(), "voip_icthumb.jpg");
                 FileOutputStream stream = new FileOutputStream(file);

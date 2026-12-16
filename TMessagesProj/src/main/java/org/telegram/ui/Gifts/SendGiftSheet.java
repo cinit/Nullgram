@@ -1,15 +1,21 @@
 package org.telegram.ui.Gifts;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
-import static org.telegram.messenger.AndroidUtilities.lerp;
+import static org.telegram.messenger.LocaleController.formatPluralString;
 import static org.telegram.messenger.LocaleController.formatPluralStringComma;
 import static org.telegram.messenger.LocaleController.formatSpannable;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
+import org.telegram.messenger.FileLog;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.PointF;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.SpannableStringBuilder;
@@ -23,12 +29,15 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.DefaultItemAnimator;
+import androidx.recyclerview.widget.RecyclerView;
 
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.GiftAuctionController;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
@@ -39,12 +48,14 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.EditEmojiTextCell;
 import org.telegram.ui.ChatActivity;
@@ -57,6 +68,8 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextEmoji;
 import org.telegram.ui.Components.EditTextSuggestionsFix;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.LinkSpanDrawable;
+import org.telegram.ui.Components.MotionBackgroundDrawable;
 import org.telegram.ui.Components.Premium.GiftPremiumBottomSheet;
 import org.telegram.ui.Components.Premium.boosts.BoostDialogs;
 import org.telegram.ui.Components.Premium.boosts.BoostRepository;
@@ -66,6 +79,10 @@ import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
+import org.telegram.utils.glass.source.GlassSourceColor;
+import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.Stars.StarGiftSheet;
@@ -80,13 +97,14 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
 
-public class SendGiftSheet extends BottomSheetWithRecyclerListView implements NotificationCenter.NotificationCenterDelegate {
+public class SendGiftSheet extends BottomSheetWithRecyclerListView implements NotificationCenter.NotificationCenterDelegate, GiftAuctionController.OnAuctionUpdateListener {
 
     private final boolean self;
     private final int currentAccount;
     private final long dialogId;
     private final boolean forceUpgrade, forceNotUpgrade;
     private final TL_stars.StarGift starGift;
+    private @Nullable GiftAuctionController.Auction auction;
     private final GiftPremiumBottomSheet.GiftTier premiumTier;
     private final String name;
     private final Runnable closeParentSheet;
@@ -105,6 +123,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
     private final ButtonWithCounterView button;
 
     private final FrameLayout limitContainer;
+    private final @Nullable FrameLayout limitContainerWrapper;
     private final View limitProgressView;
     private final FrameLayout valueContainerView;
     private final TextView soldTextView, soldTextView2;
@@ -146,6 +165,10 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         this.currentAccount = currentAccount;
         this.dialogId = dialogId;
         this.starGift = starGift;
+        if (starGift != null && starGift.auction) {
+            auction = GiftAuctionController.getInstance(currentAccount).subscribeToGiftAuction(starGift.id, this);
+        }
+
         this.premiumTier = premiumTier;
         this.closeParentSheet = closeParentSheet;
         this.forceUpgrade = forceUpgrade;
@@ -197,13 +220,50 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
                 }
             }
             @Override
+            protected boolean drawChild(@NonNull Canvas canvas, View child, long drawingTime) {
+                if (child == backgroundView) {
+                    return true;
+                }
+                return super.drawChild(canvas, child, drawingTime);
+            }
+
+            @Override
             protected void onLayout(boolean changed, int l, int t, int r, int b) {
                 super.onLayout(changed, l, t, r, b);
                 chatLinearLayout.setTranslationY(((b - t) - chatLinearLayout.getMeasuredHeight()) / 2f);
                 actionCell.setVisiblePart(chatLinearLayout.getY() + actionCell.getY(), getBackgroundSizeY());
             }
+
+            @Override
+            protected void onBackgroundViewInvalidate() {
+                super.onBackgroundViewInvalidate();
+                recyclerListView.invalidate();
+            }
         };
-        chatView.setBackgroundImage(PreviewView.getBackgroundDrawable(null, currentAccount, dialogId, Theme.isCurrentThemeDark()), false);
+
+        final Drawable drawable = PreviewView.getBackgroundDrawable(null, currentAccount, dialogId, Theme.isCurrentThemeDark());
+        chatView.setBackgroundImage(drawable, false);
+        Integer color = null;
+        GlassSourceColor sourceColor = new GlassSourceColor();
+        if (drawable instanceof ColorDrawable) {
+            color = ((ColorDrawable) drawable).getColor();
+        } else if (drawable instanceof MotionBackgroundDrawable) {
+            if (((MotionBackgroundDrawable) drawable).getIntensity() < 0) {
+                color = Color.BLACK;
+            } else {
+                int[] colors = ((MotionBackgroundDrawable) drawable).getColors();
+                if (colors != null && colors.length > 0) {
+                    color = colors[0];
+                }
+            }
+        }
+        sourceColor.setColor(color != null ? color : getThemedColor(Theme.key_dialogBackground));
+        themedBlurSourceColor = color == null ? sourceColor : null;
+        BlurredBackgroundDrawable msgDrawable = new BlurredBackgroundDrawable(sourceColor);
+        msgDrawable.setColorProvider(new BlurredBackgroundColorProviderThemed(resourcesProvider, Theme.key_dialogBackground));
+        msgDrawable.setRadius(dp(20));
+        msgDrawable.setPadding(dp(4));
+
 
         chatLinearLayout = new LinearLayout(context);
         chatLinearLayout.setOrientation(LinearLayout.VERTICAL);
@@ -260,7 +320,20 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
 
         chatView.addView(chatLinearLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
-        messageEdit = new EditEmojiTextCell(context, (SizeNotifierFrameLayout) containerView, getString(starGift != null ? R.string.Gift2Message : R.string.Gift2MessageOptional), true, MessagesController.getInstance(currentAccount).stargiftsMessageLengthMax, EditTextEmoji.STYLE_GIFT, resourcesProvider) {
+        messageEdit = new EditEmojiTextCell(context, (SizeNotifierFrameLayout) containerView, getString(starGift != null ? R.string.Gift2Message : R.string.Gift2MessageOptional), true, MessagesController.getInstance(currentAccount).config.stargiftsMessageLengthMax.get(), EditTextEmoji.STYLE_GIFT, resourcesProvider) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                setPadding(dp(16), 0, dp(12), 0);
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+
+            @Override
+            protected void dispatchDraw(@NonNull Canvas canvas) {
+                msgDrawable.setBounds(dp(10), 0, getMeasuredWidth() - dp(10), getMeasuredHeight());
+                msgDrawable.draw(canvas);
+                super.dispatchDraw(canvas);
+            }
+
             @Override
             protected void onTextChanged(CharSequence newText) {
                 TLRPC.TL_textWithEntities txt;
@@ -292,7 +365,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         messageEdit.setShowLimitWhenNear(50);
         setEditTextEmoji(messageEdit.editTextEmoji);
         messageEdit.setShowLimitOnFocus(true);
-        messageEdit.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
+
         messageEdit.setDivider(false);
         messageEdit.hideKeyboardOnEnter();
         messageEdit.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, 0);
@@ -309,30 +382,38 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         itemAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
         itemAnimator.setDelayIncrement(40);
         recyclerListView.setItemAnimator(itemAnimator);
-        recyclerListView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, dp(48 + 10 + 10 + (starGift != null && starGift.limited ? 30 + 10 : 0)));
         adapter.update(false);
 
         buttonContainer = new LinearLayout(context);
         buttonContainer.setOrientation(LinearLayout.VERTICAL);
-        buttonContainer.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
+        // only under the sheet, not over its side shadow paddings (visible in landscape)
+        buttonContainer.setBackground(new InsetDrawable(new ColorDrawable(Theme.getColor(Theme.key_dialogBackground, resourcesProvider)), backgroundPaddingLeft, 0, backgroundPaddingLeft, 0));
         buttonContainer.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, 0);
         containerView.addView(buttonContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL | Gravity.BOTTOM));
 
         final View buttonShadow = new View(context);
-        buttonShadow.setBackgroundColor(Theme.getColor(Theme.key_dialogGrayLine, resourcesProvider));
+        ThemeBind.backgroundColor(buttonShadow, Theme.key_dialogGrayLine, resourcesProvider);
         buttonContainer.addView(buttonShadow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1f / AndroidUtilities.density, Gravity.FILL_HORIZONTAL | Gravity.TOP));
 
-        final float limitedProgress = Utilities.clamp(starGift == null ? 0 : (float) starGift.availability_remains / starGift.availability_total, 0.97f, 0);
+        final float limitedProgress = Utilities.clamp(starGift == null ? 0 : (float) starGift.availability_remains / starGift.availability_total, 1f, 0);
         limitContainer = new FrameLayout(context);
-        limitContainer.setVisibility(starGift != null && starGift.limited ? View.VISIBLE : View.GONE);
-        limitContainer.setBackground(Theme.createRoundRectDrawable(dp(6), Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider)));
-        buttonContainer.addView(limitContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 30, 10, 10, 10, 0));
+        ThemeBind.fillBackground(limitContainer, Theme.createRoundRectDrawable(dp(6), Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider)), ThemeBind.of(Theme.key_windowBackgroundGray), resourcesProvider);
+
+        if (starGift != null && starGift.auction) {
+            limitContainerWrapper = new FrameLayout(context);
+            limitContainerWrapper.addView(limitContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 30, 10, 14, 10, 14));
+            ThemeBind.backgroundColor(limitContainerWrapper, Theme.key_dialogBackground, resourcesProvider);
+        } else {
+            limitContainer.setVisibility(starGift != null && starGift.limited ? View.VISIBLE : View.GONE);
+            buttonContainer.addView(limitContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 30, 10, 10, 10, 0));
+            limitContainerWrapper = null;
+        }
 
         leftTextView = new TextView(context);
         leftTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         leftTextView.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         leftTextView.setTypeface(AndroidUtilities.bold());
-        leftTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+        ThemeBind.textColor(leftTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         if (starGift != null) {
             leftTextView.setText(LocaleController.formatPluralStringComma("Gift2AvailabilityLeft", starGift.availability_remains));
         }
@@ -342,7 +423,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         soldTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         soldTextView.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         soldTextView.setTypeface(AndroidUtilities.bold());
-        soldTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+        ThemeBind.textColor(soldTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         if (starGift != null) {
             soldTextView.setText(LocaleController.formatPluralStringComma("Gift2AvailabilitySold", starGift.availability_total - starGift.availability_remains));
         }
@@ -358,7 +439,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
                 super.onMeasure(MeasureSpec.makeMeasureSpec((int) (MeasureSpec.getSize(widthMeasureSpec) * limitedProgress), MeasureSpec.EXACTLY), heightMeasureSpec);
             }
         };
-        limitProgressView.setBackground(Theme.createRoundRectDrawable(dp(6), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)));
+        ThemeBind.fillBackground(limitProgressView, Theme.createRoundRectDrawable(dp(6), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
         limitContainer.addView(limitProgressView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         valueContainerView = new FrameLayout(context) {
@@ -394,10 +475,26 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         valueContainerView.addView(soldTextView2, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.RIGHT, 11, 0, 11, 0));
 
         button = new ButtonWithCounterView(context, resourcesProvider);
+        button.setRound();
         setButtonText(false);
         buttonContainer.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 10, 10, 10, 10));
         button.setOnClickListener(v -> {
             if (button.isLoading()) return;
+
+            if (auction != null) {
+                final AuctionBidSheet.Params p = new AuctionBidSheet.Params(dialogId, anonymous, getMessage());
+                AuctionBidSheet auctionSheet = new AuctionBidSheet(context, resourcesProvider, p, auction);
+                auctionSheet.show();
+                auctionSheet.setCloseParentSheet(closeParentSheet);
+
+                AndroidUtilities.hideKeyboard(messageEdit);
+                dismiss();
+                if (!isDismissed) {
+                    AndroidUtilities.runOnUIThread(this::dismiss, 500);
+                }
+                return;
+            }
+
             button.setLoading(true);
             if (messageEdit.editTextEmoji.getEmojiPadding() > 0) {
                 messageEdit.editTextEmoji.hidePopup(true);
@@ -415,6 +512,40 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         adapter.update(false);
         layoutManager.scrollToPositionWithOffset(adapter.getItemCount(), dp(200));
 
+        recyclerListView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, dp(48 + 10 + 10 + (starGift != null && starGift.limited && limitContainerWrapper == null ? 30 + 10 : 0)));
+        recyclerListView.addItemDecoration(new RecyclerView.ItemDecoration() {
+            final PointF p = new PointF();
+
+            @Override
+            public void onDraw(@NonNull Canvas c, @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+                float top = parent.getHeight();
+                float bottom = 0;
+                float left = 0, right = parent.getWidth();
+
+                if (ViewPositionWatcher.computeCoordinatesInParent(chatView, recyclerListView, p)) {
+                    left = p.x;
+                    right = p.x + chatView.getMeasuredWidth();
+                    top = Math.min(top, p.y);
+                    bottom = Math.max(bottom, p.y + chatView.getMeasuredHeight());
+                }
+                if (ViewPositionWatcher.computeCoordinatesInParent(messageEdit, recyclerListView, p)) {
+                    top = Math.min(top, p.y);
+                    bottom = Math.max(bottom, p.y + messageEdit.getMeasuredHeight() + dp(12));
+                }
+
+                if (top < bottom && chatView.backgroundView != null) {
+                    final float s = (float) (bottom - top) / chatView.backgroundView.getHeight();
+                    c.save();
+                    // only within the chat preview: in landscape the scaled background is wider than the sheet
+                    c.clipRect(left, top, right, bottom);
+                    c.translate(left, top);
+                    c.scale(s, s);
+                    chatView.backgroundView.draw(c);
+                    c.restore();
+                }
+                super.onDraw(c, parent, state);
+            }
+        });
         recyclerListView.setOnItemClickListener((view, position) -> {
             final UItem item = adapter.getItem(reverseLayout ? position : position - 1);
             if (item == null) return;
@@ -485,7 +616,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
     @Override
     public void onAttachedToWindow() {
         super.onAttachedToWindow();
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.starBalanceUpdated);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.starBalanceUpdated);
     }
 
     @Override
@@ -495,7 +626,21 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     private void setButtonText(boolean animated) {
-        if (starGift != null) {
+        if (auction != null) {
+            final int currentTime = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+            if (auction.isUpcoming(currentTime)) {
+                final int timeLeft = auction.gift.auction_start_date - currentTime;
+                button.setText(getString(R.string.Gift2AuctionPlaceAEarlyBid), animated);
+                button.setSubText(formatString(R.string.Gift2AuctionStartsIn, LocaleController.formatTTLString(timeLeft)), animated);
+            } else if (auction.auctionStateActive != null) {
+                final int timeLeft = auction.auctionStateActive.end_date - currentTime;
+                button.setText(getString(R.string.Gift2AuctionPlaceABid), animated);
+                button.setSubText(formatString(R.string.Gift2AuctionTimeLeft, LocaleController.formatTTLString(timeLeft)), animated);
+            } else {
+                button.setText(getString(R.string.Gift2AuctionPlaceABid), animated);
+                button.setSubText(null, animated);
+            }
+        } else if (starGift != null) {
             final long balance = StarsController.getInstance(currentAccount).getBalance().amount;
             final long price = this.starGift.stars + (upgrade ? this.starGift.upgrade_stars : 0) + (TextUtils.isEmpty(messageEdit.getText()) ? 0 : send_paid_messages_stars);
             button.setText(StarsIntroActivity.replaceStars(LocaleController.formatPluralStringComma(self ? "Gift2SendSelf" : "Gift2Send", (int) price), cachedStarSpan), animated);
@@ -514,6 +659,12 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
             button.setSubText(null, animated);
         }
     }
+
+    @Override
+    public void onUpdate(GiftAuctionController.Auction auction) {
+        this.auction = auction;
+    }
+
 
     protected BulletinFactory getParentBulletinFactory() {
         final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
@@ -571,6 +722,12 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
                 button.setLoading(false);
             }
         );
+    }
+
+    @Override
+    public void onOpenAnimationEnd() {
+        super.onOpenAnimationEnd();
+        recyclerListView.invalidateItemDecorations();
     }
 
     private void buyPremiumTier() {
@@ -643,6 +800,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         items.add(UItem.asCustom(-1, chatView));
         if (paidMessagesStarsPrice <= 0) {
             items.add(UItem.asCustom(-2, messageEdit));
+            items.add(UItem.asSpace(dp(12)));
         }
         if (starGift != null) {
             if (starGift.can_upgrade && !self) {
@@ -657,6 +815,13 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
             }
             items.add(UItem.asCheck(1, getString(self ? R.string.Gift2HideSelf : R.string.Gift2Hide)).setChecked(anonymous));
             items.add(UItem.asShadow(-6, self ? getString(R.string.Gift2HideSelfInfo) : dialogId < 0 ? getString(R.string.Gift2HideChannelInfo) : formatString(R.string.Gift2HideInfo, name)));
+
+            if (limitContainerWrapper != null) {
+                final CharSequence s = AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(formatPluralString("Gift2AuctionInfoLearnMore2", starGift.gifts_per_round, starGift.gifts_per_round),
+                    () -> AuctionJoinSheet.showMoreInfo(getContext(), resourcesProvider, starGift)), true);
+                items.add(UItem.asCustom(-43, limitContainerWrapper));
+                items.add(UItem.asShadow(-44, s));
+            }
         } else {
             if (paidMessagesStarsPrice <= 0) {
                 items.add(UItem.asShadow(-3, formatString(R.string.Gift2MessagePremiumInfo, name)));
@@ -686,6 +851,8 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         super.show();
     }
 
+    boolean isDismissed = false;
+
     @Override
     public void dismiss() {
         if (messageEdit.editTextEmoji.getEmojiPadding() > 0) {
@@ -698,6 +865,12 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         if (messageEdit != null) {
             messageEdit.editTextEmoji.onPause();
         }
+
+        if (auction != null) {
+            GiftAuctionController.getInstance(currentAccount).unsubscribeFromGiftAuction(auction.giftId, this);
+        }
+
+        isDismissed = true;
         super.dismiss();
     }
 
@@ -711,5 +884,35 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
             return;
         }
         super.onBackPressed();
+    }
+
+    private GlassSourceColor themedBlurSourceColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            if (buttonContainer != null) {
+                final int bg = Theme.getColor(Theme.key_dialogBackground, resourcesProvider);
+                final Drawable current = buttonContainer.getBackground();
+                if (current instanceof InsetDrawable && ((InsetDrawable) current).getDrawable() instanceof ColorDrawable) {
+                    final ColorDrawable colorDrawable = (ColorDrawable) ((InsetDrawable) current).getDrawable();
+                    if (colorDrawable.getColor() != bg) {
+                        colorDrawable.setColor(bg);
+                        buttonContainer.invalidate();
+                    }
+                } else {
+                    buttonContainer.setBackground(new InsetDrawable(new ColorDrawable(bg), backgroundPaddingLeft, 0, backgroundPaddingLeft, 0));
+                }
+            }
+            if (themedBlurSourceColor != null) {
+                themedBlurSourceColor.setColor(getThemedColor(Theme.key_dialogBackground));
+                if (containerView != null) {
+                    containerView.invalidate();
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 }

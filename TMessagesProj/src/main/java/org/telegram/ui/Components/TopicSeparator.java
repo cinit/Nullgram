@@ -26,7 +26,8 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Cells.ChatMessageCell;
+import org.telegram.ui.ChatActivity;
+import org.telegram.ui.Components.Forum.ForumUtilities;
 
 public class TopicSeparator {
 
@@ -39,6 +40,7 @@ public class TopicSeparator {
     public final AvatarDrawable avatarDrawable = new AvatarDrawable();
     public final ImageReceiver image;
     public AnimatedEmojiDrawable emojiImage;
+    private ForumUtilities.GeneralTopicDrawable generalTopicDrawable;
     private final Path path = new Path();
     private int pathParentWidth, pathWidth;
     private boolean pathWithDots, pathWithCenter;
@@ -78,6 +80,7 @@ public class TopicSeparator {
         }
         pathWidth = 0;
         topicId = 0;
+        generalTopicDrawable = null;
         if (messageObject == null) {
             text = null;
             topicId = 0;
@@ -105,7 +108,7 @@ public class TopicSeparator {
                     return false;
                 }
                 if (topicId == 1) {
-                    image.setImageBitmap(createGeneralTopicDrawable(cell.getContext(), 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, false));
+                    image.setImageBitmap(generalTopicDrawable = createGeneralTopicDrawable(cell.getContext(), 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, false));
                 } else if (topic != null && topic.icon_emoji_id != 0) {
                     emojiImage = new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, currentAccount, topic.icon_emoji_id);
                     image.onDetachedFromWindow();
@@ -123,6 +126,10 @@ public class TopicSeparator {
             }
         }
         return text != null;
+    }
+
+    public void setText(String text) {
+        this.text = new Text(text, 14, AndroidUtilities.bold());
     }
 
     public void attach() {
@@ -196,6 +203,9 @@ public class TopicSeparator {
                 emojiImage.setAlpha((int) (0xFF * alpha));
                 emojiImage.draw(canvas);
             } else {
+                if (generalTopicDrawable != null) {
+                    generalTopicDrawable.setColor(Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider));
+                }
                 image.setImageCoords(sideMenuWidth / 2f + left + dp(2.66f), top + dp(6.5f), dp(20), dp(20));
                 image.setAlpha(alpha);
                 image.draw(canvas);
@@ -235,9 +245,11 @@ public class TopicSeparator {
 
         public final TopicSeparator separator;
         private Utilities.Callback<Long> onClickListener;
+        private Theme.ResourcesProvider resourceProvider;
 
         public Cell(Context context, int currentAccount, Theme.ResourcesProvider resourcesProvider) {
             super(context);
+            this.resourceProvider = resourcesProvider;
             separator = new TopicSeparator(currentAccount, this, resourcesProvider, false);
             separator.setOnClickListener(() -> {
                 if (onClickListener != null) {
@@ -282,9 +294,20 @@ public class TopicSeparator {
             );
         }
 
+        private int backgroundHeight;
+
+        public void setBackgroundHeight(int backgroundHeight) {
+            this.backgroundHeight = backgroundHeight;
+        }
+
         @Override
         protected void dispatchDraw(@NonNull Canvas canvas) {
             super.dispatchDraw(canvas);
+            if (resourceProvider != null) {
+                resourceProvider.applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, 0, 0);
+            } else {
+                Theme.applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, 0, 0);
+            }
             separator.draw(canvas, getWidth(), 0, 0, 0.75f, 1.0f, true);
         }
     }

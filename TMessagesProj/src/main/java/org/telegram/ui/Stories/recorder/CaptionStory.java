@@ -16,7 +16,6 @@ import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.drawable.AnimatedVectorDrawable;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -37,6 +36,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.BlobDrawable;
@@ -73,7 +73,8 @@ public class CaptionStory extends CaptionContainerView {
         roundButton.setImageResource(R.drawable.input_video_story);
         roundButton.setBackground(Theme.createSelectorDrawable(Theme.ACTION_BAR_WHITE_SELECTOR_COLOR, RIPPLE_MASK_CIRCLE_20DP, dp(18)));
         roundButton.setScaleType(ImageView.ScaleType.CENTER);
-        addView(roundButton, LayoutHelper.createFrame(44, 44, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 11, 10));
+        roundButton.setContentDescription(LocaleController.getString(R.string.AccDescrVideoMessage));
+        addView(roundButton, LayoutHelper.createFrame(44, 44, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 11, 6));
         roundButton.setOnClickListener(e -> {
             showRemoveRoundAlert();
         });
@@ -82,8 +83,9 @@ public class CaptionStory extends CaptionContainerView {
         periodButton.setImageDrawable(periodDrawable = new PeriodDrawable());
         periodButton.setBackground(Theme.createSelectorDrawable(Theme.ACTION_BAR_WHITE_SELECTOR_COLOR, RIPPLE_MASK_CIRCLE_20DP, dp(18)));
         periodButton.setScaleType(ImageView.ScaleType.CENTER);
+        periodButton.setContentDescription(LocaleController.getString(R.string.StoryPeriodHint));
         setPeriod(86400, false);
-        addView(periodButton, LayoutHelper.createFrame(44, 44, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 11 + 44 - 4, 10));
+        addView(periodButton, LayoutHelper.createFrame(44, 44, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 11 + 44 - 4, 6));
         periodButton.setOnClickListener(e -> {
             if (periodPopup != null && periodPopup.isShown()) {
                 return;
@@ -129,16 +131,13 @@ public class CaptionStory extends CaptionContainerView {
 
     private void checkFlipButton() {
         if (flipButton != null) return;
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-            flipButton = (AnimatedVectorDrawable) ContextCompat.getDrawable(getContext(), R.drawable.avd_flip);
-        } else {
-            flipButton = getContext().getResources().getDrawable(R.drawable.vd_flip).mutate();
-        }
+        flipButton = ContextCompat.getDrawable(getContext(), R.drawable.avd_flip);
     }
 
     private boolean hasRoundVideo;
     public void setHasRoundVideo(boolean hasRoundVideo) {
         roundButton.setImageResource(hasRoundVideo ? R.drawable.input_video_story_remove : R.drawable.input_video_story);
+        roundButton.setContentDescription(LocaleController.getString(hasRoundVideo ? R.string.AccDescrRemoveRoundVideo : R.string.AccDescrVideoMessage));
         this.hasRoundVideo = hasRoundVideo;
     }
 
@@ -529,12 +528,12 @@ public class CaptionStory extends CaptionContainerView {
 
     @Override
     protected int getCaptionPremiumLimit() {
-        return MessagesController.getInstance(currentAccount).storyCaptionLengthLimitPremium;
+        return MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitPremium.get();
     }
 
     @Override
     protected int getCaptionDefaultLimit() {
-        return MessagesController.getInstance(currentAccount).storyCaptionLengthLimitDefault;
+        return MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitDefault.get();
     }
 
     private RoundVideoRecorder currentRecorder;
@@ -556,7 +555,7 @@ public class CaptionStory extends CaptionContainerView {
                 if (AndroidUtilities.rectTmp.contains(ev.getX(i), ev.getY(i))) {
                     if (ev.getAction() == MotionEvent.ACTION_DOWN || ev.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
                         currentRecorder.cameraView.switchCamera();
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && flipButton instanceof AnimatedVectorDrawable) {
+                        if (flipButton instanceof AnimatedVectorDrawable) {
                             ((AnimatedVectorDrawable) flipButton).start();
                         }
                     }
@@ -719,7 +718,7 @@ public class CaptionStory extends CaptionContainerView {
                 .show();
         TextView button = (TextView) d.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
-            button.setTextColor(Theme.getColor(Theme.key_text_RedBold, resourcesProvider));
+            ThemeBind.textColor(button, Theme.key_text_RedBold, resourcesProvider);
         }
     }
 
@@ -770,7 +769,7 @@ public class CaptionStory extends CaptionContainerView {
         public RecordDot(View parent) {
             this.parent = parent;
             int resId = R.raw.chat_audio_record_delete_3;
-            drawable = new RLottieDrawable(resId, "" + resId, AndroidUtilities.dp(28), AndroidUtilities.dp(28), false, null);
+            drawable = new RLottieDrawable(resId, AndroidUtilities.dp(28), AndroidUtilities.dp(28), false, null);
             drawable.setInvalidateOnProgressSet(true);
             updateColors();
         }
@@ -779,8 +778,8 @@ public class CaptionStory extends CaptionContainerView {
             int dotColor = 0xffDB4646;
             redDotPaint.setColor(dotColor);
             drawable.beginApplyLayerColors();
-            drawable.setLayerColor("Cup Red.**", dotColor);
-            drawable.setLayerColor("Box.**", dotColor);
+            drawable.setLayerColor("Cup Red", dotColor);
+            drawable.setLayerColor("Box", dotColor);
             drawable.commitApplyLayerColors();
         }
 

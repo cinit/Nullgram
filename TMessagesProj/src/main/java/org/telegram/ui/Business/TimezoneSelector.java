@@ -29,8 +29,10 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.BackupImageView;
+import org.telegram.ui.Components.ChatSearchTabs;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.StickerEmptyView;
 import org.telegram.ui.Components.UItem;
@@ -61,7 +63,7 @@ public class TimezoneSelector extends BaseFragment implements NotificationCenter
             }
         });
 
-        searchItem = actionBar.createMenu().addItem(search, R.drawable.ic_ab_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+        searchItem = actionBar.createMenu().addItem(search, R.drawable.outline_header_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
             @Override
             public void onSearchExpand() {
                 searching = true;
@@ -87,7 +89,7 @@ public class TimezoneSelector extends BaseFragment implements NotificationCenter
         searchItem.setSearchFieldHint(LocaleController.getString(R.string.Search));
 
         FrameLayout contentView = new FrameLayout(context);
-        contentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray, getResourceProvider());
 
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, null);
         contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
@@ -110,7 +112,7 @@ public class TimezoneSelector extends BaseFragment implements NotificationCenter
         emptyView.addView(emptyImageView, LayoutHelper.createLinear(130, 130, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 42, 0, 12));
         TextView emptyTextView = new TextView(context);
         emptyTextView.setText(getString(R.string.TimezoneNotFound));
-        emptyTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourceProvider));
+        ThemeBind.textColor(emptyTextView, Theme.key_windowBackgroundWhiteGrayText, resourceProvider);
         emptyTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         emptyView.addView(emptyTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 0));
 
@@ -126,7 +128,7 @@ public class TimezoneSelector extends BaseFragment implements NotificationCenter
     public boolean onFragmentCreate() {
         systemTimezone = TimezonesController.getInstance(currentAccount).getSystemTimezoneId();
         useSystem = TextUtils.equals(systemTimezone, currentTimezone);
-        getNotificationCenter().addObserver(this, NotificationCenter.timezonesUpdated);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.timezonesUpdated);
         return super.onFragmentCreate();
     }
 
@@ -149,25 +151,33 @@ public class TimezoneSelector extends BaseFragment implements NotificationCenter
         final boolean filter = searching && !TextUtils.isEmpty(query);
         final TimezonesController controller = TimezonesController.getInstance(currentAccount);
         if (!filter) {
+            adapter.whiteSectionStart();
             items.add(UItem.asRippleCheck(BUTTON_DETECT, getString(R.string.TimezoneDetectAutomatically)).setChecked(useSystem));
+            adapter.whiteSectionEnd();
             items.add(UItem.asShadow(formatString(R.string.TimezoneDetectAutomaticallyInfo, controller.getTimezoneName(currentTimezone, true))));
+        }
+        adapter.whiteSectionStart();
+        if (!filter) {
             items.add(UItem.asHeader(getString(R.string.TimezoneHeader)));
         }
         boolean empty = true;
         for (int i = 0; i < controller.getTimezones().size(); ++i) {
             TLRPC.TL_timezone timezone = controller.getTimezones().get(i);
+            CharSequence name = controller.getTimezoneName(timezone, false);
             if (filter) {
                 String timezoneQuery = AndroidUtilities.translitSafe(timezone.name).toLowerCase().replace("/", " ");
                 String q = AndroidUtilities.translitSafe(query).toLowerCase();
                 if (!(timezoneQuery.contains(" " + q) || timezoneQuery.startsWith(q))) {
                     continue;
                 }
+                name = AndroidUtilities.highlightText(name, query, resourceProvider);
             }
-            items.add(UItem.asRadio(i, controller.getTimezoneName(timezone, false), controller.getTimezoneOffsetName(timezone)).setChecked(TextUtils.equals(timezone.id, currentTimezone)).setEnabled(!useSystem || filter));
+            items.add(UItem.asRadio(i, name, controller.getTimezoneOffsetName(timezone)).setChecked(TextUtils.equals(timezone.id, currentTimezone)).setEnabled(!useSystem || filter));
             empty = false;
         }
+        adapter.whiteSectionEnd();
         if (empty) {
-            items.add(UItem.asCustom(emptyView));
+            items.add(UItem.asCustomShadow(emptyView));
         } else {
             items.add(UItem.asShadow(null));
         }
@@ -216,5 +226,16 @@ public class TimezoneSelector extends BaseFragment implements NotificationCenter
     public void onFragmentDestroy() {
         getNotificationCenter().removeObserver(this, NotificationCenter.timezonesUpdated);
         super.onFragmentDestroy();
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    public void onInsets(int left, int top, int right, int bottom) {
+        listView.setPadding(0, 0, 0, bottom);
+        listView.setClipToPadding(false);
     }
 }

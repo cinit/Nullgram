@@ -117,8 +117,10 @@ public class ChatSettingActivity extends BaseActivity {
     private int showTabsOnForwardRow;
     private int disableStickersAutoReorderRow;
     private int hideTitleRow;
+    private int hideSideShareButtonRow;
     private int messageFiltersRow;
-    private int sendLargePhotoRow;
+    private int sendLargeVideoRow;
+    private int takeGifAsVideoRow;
     private int chat2Row;
 
     private int markdownRow;
@@ -140,6 +142,17 @@ public class ChatSettingActivity extends BaseActivity {
     @Override
     protected BaseListAdapter createAdapter(Context context) {
         return new ListAdapter(context);
+    }
+
+
+    @Override
+    public int getBaseGuid() {
+        return 11000;
+    }
+
+    @Override
+    public int getDrawable() {
+        return R.drawable.menu_chats;
     }
 
     @Override
@@ -263,6 +276,8 @@ public class ChatSettingActivity extends BaseActivity {
         } else if (position == maxRecentStickerRow) {
             setMaxRecentSticker(view, position);
             listAdapter.notifyItemChanged(position, PARTIAL);
+        } else if (position == customQuickMessageRow) {
+            setCustomQuickMessage();
         } else if (position == unreadBadgeOnBackButtonRow) {
             Config.toggleUnreadBadgeOnBackButton();
             if (view instanceof TextCheckCell) {
@@ -277,6 +292,11 @@ public class ChatSettingActivity extends BaseActivity {
             Config.toggleDateOfForwardedMsg();
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(Config.dateOfForwardedMsg);
+            }
+        } else if (position == hideSideShareButtonRow) {
+            Config.toggleHideSideShareButton();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(Config.hideSideShareButton);
             }
         } else if (position == hideTimeForStickerRow) {
             Config.toggleHideTimeForSticker();
@@ -293,9 +313,6 @@ public class ChatSettingActivity extends BaseActivity {
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(Config.hideQuickSendMediaBottom);
             }
-        } else if (position == customQuickMessageRow) {
-            setCustomQuickMessage();
-            listAdapter.notifyItemChanged(position, PARTIAL);
         } else if (position == scrollableChatPreviewRow) {
             Config.toggleScrollableChatPreview();
             if (view instanceof TextCheckCell) {
@@ -366,10 +383,15 @@ public class ChatSettingActivity extends BaseActivity {
             }
         } else if (position == messageFiltersRow) {
             createMessageFilterSetter(this, getContext(), resourcesProvider);
-        } else if (position == sendLargePhotoRow) {
-            Config.toggleSendLargePhoto();
+        } else if (position == sendLargeVideoRow) {
+            Config.toggleSendLargeVideo();
             if (view instanceof TextCheckCell) {
-                ((TextCheckCell) view).setChecked(Config.sendLargePhoto);
+                ((TextCheckCell) view).setChecked(Config.sendLargeVideo);
+            }
+        } else if (position == takeGifAsVideoRow) {
+            Config.toggleTakeGifAsVideo();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(Config.takeGifAsVideo);
             }
         }
     }
@@ -413,6 +435,7 @@ public class ChatSettingActivity extends BaseActivity {
         unreadBadgeOnBackButtonRow = addRow("unreadBadgeOnBackButton");
         ignoreReactionMentionRow = addRow("ignoreReactionMention");
         showForwardDateRow = addRow("showForwardDate");
+        hideSideShareButtonRow = addRow("hideSideShareButton");
         hideTimeForStickerRow = addRow("hideTimeForSticker");
         showMessageIDRow = addRow("showMessageID");
         quickToggleAnonymous = addRow("quickToggleAnonymous");
@@ -423,7 +446,8 @@ public class ChatSettingActivity extends BaseActivity {
         disableStickersAutoReorderRow = addRow("disableStickersAutoReorder");
         hideTitleRow = addRow("showHideTitle");
         messageFiltersRow = addRow("messageFilters");
-        sendLargePhotoRow = addRow("sendLargePhoto");
+        sendLargeVideoRow = addRow("sendLargeVideo");
+        takeGifAsVideoRow = addRow("takeGifAsVideo");
         chat2Row = addRow();
 
         markdownRow = addRow();
@@ -538,6 +562,8 @@ public class ChatSettingActivity extends BaseActivity {
                         textCell.setTextAndValueAndCheck(LocaleController.getString("ignoreReactionMention", R.string.ignoreReactionMention), LocaleController.getString("ignoreReactionMentionInfo", R.string.ignoreReactionMentionInfo), Config.ignoreReactionMention, true, true);
                     } else if (position == showForwardDateRow) {
                         textCell.setTextAndCheck(LocaleController.getString("showForwardDate", R.string.showForwardDate), Config.dateOfForwardedMsg, true);
+                    } else if (position == hideSideShareButtonRow) {
+                        textCell.setTextAndCheck(LocaleController.getString("hideSideShareButton", R.string.hideSideShareButton), Config.hideSideShareButton, true);
                     } else if (position == hideTimeForStickerRow) {
                         textCell.setTextAndCheck(LocaleController.getString("showForwardName", R.string.hideTimeForSticker), Config.hideTimeForSticker, true);
                     } else if (position == showMessageIDRow) {
@@ -562,8 +588,10 @@ public class ChatSettingActivity extends BaseActivity {
                         textCell.setTextAndCheck(LocaleController.getString("MarkdownDisableByDefault", R.string.MarkdownDisableByDefault), Config.markdownDisabled, true);
                     } else if (position == hideTitleRow) {
                         textCell.setTextAndCheck(LocaleController.getString("showHideTitle", R.string.showHideTitle), Config.showHideTitle, true);
-                    } else if (position == sendLargePhotoRow) {
-                        textCell.setTextAndCheck(LocaleController.getString("sendLargePhoto", R.string.sendLargePhoto), Config.sendLargePhoto, true);
+                    } else if (position == sendLargeVideoRow) {
+                        textCell.setTextAndCheck(LocaleController.getString("sendLargeVideo", R.string.sendLargeVideo), Config.sendLargeVideo, true);
+                    } else if (position == takeGifAsVideoRow) {
+                        textCell.setTextAndCheck(LocaleController.getString("takeGifAsVideo", R.string.takeGifAsVideo), Config.takeGifAsVideo, true);
                     }
                     break;
                 }
@@ -828,116 +856,81 @@ public class ChatSettingActivity extends BaseActivity {
         editText.setSelection(0, editText.getText().length());
     }
 
-    @SuppressLint("SetTextI18n")
     private void setCustomQuickMessage() {
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle(LocaleController.getString("setCustomQuickMessage", R.string.setCustomQuickMessage));
-
         LinearLayout layout = new LinearLayout(getParentActivity());
         layout.setOrientation(LinearLayout.VERTICAL);
 
-        final EditTextBoldCursor setDisplayNameEditText = new EditTextBoldCursor(getParentActivity()) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(64), MeasureSpec.EXACTLY));
-            }
-        };
+        EditTextBoldCursor nameEditText = new EditTextBoldCursor(getParentActivity());
+        nameEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        nameEditText.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        nameEditText.setHintText(LocaleController.getString("Name", R.string.Name));
+        nameEditText.setText(ConfigManager.getStringOrDefault(Defines.customQuickMessageDisplayName, ""));
+        nameEditText.setHeaderHintColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader));
+        nameEditText.setSingleLine(true);
+        nameEditText.setTransformHintToHeader(true);
+        nameEditText.setLineColors(getThemedColor(Theme.key_windowBackgroundWhiteInputField), getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated), getThemedColor(Theme.key_text_RedRegular));
+        nameEditText.setImeOptions(EditorInfo.IME_ACTION_NEXT);
+        nameEditText.setBackgroundDrawable(null);
+        nameEditText.setPadding(0, AndroidUtilities.dp(16), 0, AndroidUtilities.dp(8));
+        nameEditText.setMinHeight(AndroidUtilities.dp(64));
+        layout.addView(nameEditText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 0));
 
-        setDisplayNameEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        setDisplayNameEditText.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
-        setDisplayNameEditText.setHintText(LocaleController.getString("Name", R.string.Name));
-        setDisplayNameEditText.setText(ConfigManager.getStringOrDefault(Defines.customQuickMessageDisplayName, ""));
-        setDisplayNameEditText.setHeaderHintColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader));
-        setDisplayNameEditText.setSingleLine(true);
-        setDisplayNameEditText.setFocusable(true);
-        setDisplayNameEditText.setTransformHintToHeader(true);
-        setDisplayNameEditText.setLineColors(getThemedColor(Theme.key_windowBackgroundWhiteInputField), getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated), getThemedColor(Theme.key_text_RedRegular));
-        setDisplayNameEditText.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        setDisplayNameEditText.setBackgroundDrawable(null);
-        setDisplayNameEditText.setPadding(AndroidUtilities.dp(36), AndroidUtilities.dp(16), AndroidUtilities.dp(36), AndroidUtilities.dp(16));
-        layout.addView(setDisplayNameEditText);
+        EditTextBoldCursor messageEditText = new EditTextBoldCursor(getParentActivity());
+        messageEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        messageEditText.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        messageEditText.setHintText(LocaleController.getString("Message", R.string.Message));
+        messageEditText.setText(ConfigManager.getStringOrDefault(Defines.customQuickMessage, ""));
+        messageEditText.setHeaderHintColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader));
+        messageEditText.setSingleLine(false);
+        messageEditText.setMinLines(2);
+        messageEditText.setMaxLines(4);
+        messageEditText.setTransformHintToHeader(true);
+        messageEditText.setLineColors(getThemedColor(Theme.key_windowBackgroundWhiteInputField), getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated), getThemedColor(Theme.key_text_RedRegular));
+        messageEditText.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        messageEditText.setBackgroundDrawable(null);
+        messageEditText.setPadding(0, AndroidUtilities.dp(16), 0, AndroidUtilities.dp(8));
+        layout.addView(messageEditText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 0));
 
-        final EditTextBoldCursor setMessageEditText = new EditTextBoldCursor(getParentActivity()) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(64), MeasureSpec.EXACTLY));
-            }
-        };
-        setMessageEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        setMessageEditText.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
-        setMessageEditText.setHintText(LocaleController.getString("Message", R.string.Message));
-        setMessageEditText.setText(ConfigManager.getStringOrDefault(Defines.customQuickMessage, ""));
-        setMessageEditText.setHeaderHintColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader));
-        setMessageEditText.setSingleLine(false);
-        setMessageEditText.setFocusable(true);
-        setMessageEditText.setTransformHintToHeader(true);
-        setMessageEditText.setLineColors(getThemedColor(Theme.key_windowBackgroundWhiteInputField), getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated), getThemedColor(Theme.key_text_RedRegular));
-        setMessageEditText.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        setMessageEditText.setBackgroundDrawable(null);
-        setMessageEditText.setPadding(AndroidUtilities.dp(36), AndroidUtilities.dp(16), AndroidUtilities.dp(36), AndroidUtilities.dp(16));
-        layout.addView(setMessageEditText);
-
-        CheckBoxCell cell = new CheckBoxCell(getParentActivity(), 1);
-        cell.setBackground(Theme.getSelectorDrawable(false));
-        cell.setText(LocaleController.getString("SendAsReply", R.string.SendAsReply), "", Config.customQuickMsgSAR, false);
-        cell.setPadding(LocaleController.isRTL ? AndroidUtilities.dp(16) : AndroidUtilities.dp(8), 0, LocaleController.isRTL ? AndroidUtilities.dp(8) : AndroidUtilities.dp(16), 0);
-        cell.setOnClickListener(v -> {
-            CheckBoxCell cell1 = (CheckBoxCell) v;
-            cell1.setChecked(!cell1.isChecked(), true);
-        });
-        layout.addView(cell);
+        CheckBoxCell replyCell = new CheckBoxCell(getParentActivity(), 1);
+        replyCell.setBackground(Theme.getSelectorDrawable(false));
+        replyCell.setText(LocaleController.getString("SendAsReply", R.string.SendAsReply), "", Config.customQuickMsgSAR, false);
+        replyCell.setPadding(LocaleController.isRTL ? AndroidUtilities.dp(16) : AndroidUtilities.dp(8), 0, LocaleController.isRTL ? AndroidUtilities.dp(8) : AndroidUtilities.dp(16), 0);
+        replyCell.setOnClickListener(v -> replyCell.setChecked(!replyCell.isChecked(), true));
+        layout.addView(replyCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         builder.setView(layout);
-
-
-        builder.setPositiveButton(LocaleController.getString("OK", R.string.OK), (dialogInterface, i) -> {
-            if (StringUtils.isBlank(setDisplayNameEditText.getText().toString()) || StringUtils.isBlank(setMessageEditText.getText().toString())) {
-                AlertUtil.showToast(LocaleController.getString("emptyInput", R.string.emptyInput));
-            } else {
-                ConfigManager.putString(Defines.customQuickMessageDisplayName, setDisplayNameEditText.getText().toString());
-                ConfigManager.putString(Defines.customQuickMessage, setMessageEditText.getText().toString());
-                Config.setCustomQuickMessageEnabled(true);
-                Config.setCustomQuickMsgSAR(true);
-            }
-        });
-
-
-        builder.setNeutralButton(LocaleController.getString("Reset", R.string.Reset), (dialogInterface, i) -> {
+        builder.setPositiveButton(LocaleController.getString("OK", R.string.OK), null);
+        builder.setNeutralButton(LocaleController.getString("Reset", R.string.Reset), (dialog, which) -> {
             ConfigManager.deleteValue(Defines.customQuickMessage);
             ConfigManager.deleteValue(Defines.customQuickMessageDisplayName);
             Config.setCustomQuickMessageEnabled(false);
             Config.setCustomQuickMsgSAR(false);
         });
-
         builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
-        builder.show().setOnShowListener(dialog -> {
-            setDisplayNameEditText.requestFocus();
-            AndroidUtilities.showKeyboard(setDisplayNameEditText);
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(ignored -> {
+            nameEditText.requestFocus();
+            AndroidUtilities.showKeyboard(nameEditText);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String name = nameEditText.getText().toString();
+                String message = messageEditText.getText().toString();
+                if (StringUtils.isBlank(name) || StringUtils.isBlank(message)) {
+                    AlertUtil.showToast(LocaleController.getString("emptyInput", R.string.emptyInput));
+                    return;
+                }
+                ConfigManager.putString(Defines.customQuickMessageDisplayName, name);
+                ConfigManager.putString(Defines.customQuickMessage, message);
+                Config.setCustomQuickMessageEnabled(true);
+                Config.setCustomQuickMsgSAR(replyCell.isChecked());
+                dialog.dismiss();
+            });
         });
-
-        ViewGroup.MarginLayoutParams layoutParams = (ViewGroup.MarginLayoutParams) setDisplayNameEditText.getLayoutParams();
-        if (layoutParams != null) {
-            if (layoutParams instanceof FrameLayout.LayoutParams) {
-                ((FrameLayout.LayoutParams) layoutParams).gravity = Gravity.CENTER_HORIZONTAL;
-            }
-            layoutParams.rightMargin = layoutParams.leftMargin = AndroidUtilities.dp(24);
-            layoutParams.height = AndroidUtilities.dp(36);
-            setDisplayNameEditText.setLayoutParams(layoutParams);
-        }
-        setDisplayNameEditText.setSelection(0, setDisplayNameEditText.getText().length());
-
-        layoutParams = (ViewGroup.MarginLayoutParams) setMessageEditText.getLayoutParams();
-        if (layoutParams != null) {
-            if (layoutParams instanceof FrameLayout.LayoutParams) {
-                ((FrameLayout.LayoutParams) layoutParams).gravity = Gravity.CENTER_HORIZONTAL;
-            }
-            layoutParams.rightMargin = layoutParams.leftMargin = AndroidUtilities.dp(24);
-            layoutParams.height = AndroidUtilities.dp(36);
-            setDisplayNameEditText.setLayoutParams(layoutParams);
-        }
-        setMessageEditText.setSelection(0, setMessageEditText.getText().length());
+        showDialog(dialog);
     }
 
+    @SuppressLint("SetTextI18n")
     private class StickerSizeCell extends FrameLayout {
 
         private final StickerSizePreviewMessagesCell messagesCell;

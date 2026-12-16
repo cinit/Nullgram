@@ -46,9 +46,15 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MediaDataController;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedColor;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
@@ -57,7 +63,28 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.TextStyleSpan;
 import org.telegram.ui.Components.TypefaceSpan;
 
-public class EditTextCell extends FrameLayout {
+import java.util.ArrayList;
+
+public class EditTextCell extends FrameLayout implements Theme.Colorable {
+
+    private Theme.ResourcesProvider cursorResourcesProvider;
+    private int themedCursorColor;
+
+    @Override
+    public void updateColors() {
+        try {
+            if (editText == null) {
+                return;
+            }
+            final int color = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, cursorResourcesProvider);
+            if (color != themedCursorColor) {
+                themedCursorColor = color;
+                editText.setCursorColor(color);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
 
     private boolean ignoreEditText;
     public final EditTextCaption editText;
@@ -152,14 +179,15 @@ public class EditTextCell extends FrameLayout {
             protected void dispatchDraw(Canvas canvas) {
                 super.dispatchDraw(canvas);
                 limit.setTextColor(limitColor.set(Theme.getColor(limitCount <= 0 ? Theme.key_text_RedRegular : Theme.key_dialogSearchHint, resourceProvider)));
-                limit.setBounds(getScrollX(), 0, getScrollX() + getWidth() - getPaddingRight() + dp(42), getHeight());
+                final int h = Math.min(dp(52), getHeight());
+                limit.setBounds(getScrollX(), getHeight() - h, getScrollX() + getWidth() - getPaddingRight() + dp(42), getHeight());
                 limit.draw(canvas);
             }
 
             @Override
             protected void onDraw(Canvas canvas) {
                 canvas.save();
-                canvas.clipRect(getScrollX() + getPaddingLeft(), 0, getScrollX() + getWidth() - getPaddingRight(), getHeight());
+                canvas.clipRect(getScrollX() + getPaddingLeft(), getScrollY(), getScrollX() + getWidth() - getPaddingRight(), getScrollY() + getHeight());
                 super.onDraw(canvas);
                 canvas.restore();
             }
@@ -191,8 +219,8 @@ public class EditTextCell extends FrameLayout {
         };
         limit.setCallback(editText);
         editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-        editText.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourceProvider));
-        editText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourceProvider));
+        ThemeBind.hintTextColor(editText, Theme.key_windowBackgroundWhiteHintText, resourceProvider);
+        ThemeBind.textColor(editText, Theme.key_windowBackgroundWhiteBlackText, resourceProvider);
         editText.setBackground(null);
         if (multiline) {
             editText.setMaxLines(5);
@@ -204,9 +232,10 @@ public class EditTextCell extends FrameLayout {
         editText.setPadding(dp(21), dp(15), dp((maxLength > 0 ? 42 : 0) + 21), dp(15));
         editText.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
         editText.setInputType(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_CLASS_TEXT | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0) | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        editText.setRawInputType(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        editText.setRawInputType(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_CLASS_TEXT | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0) | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         editText.setHint(hint);
-        editText.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourceProvider));
+        cursorResourcesProvider = resourceProvider;
+        editText.setCursorColor(themedCursorColor = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourceProvider));
         editText.setCursorSize(dp(19));
         editText.setCursorWidth(1.5f);
         editText.addTextChangedListener(new TextWatcher() {
@@ -230,7 +259,7 @@ public class EditTextCell extends FrameLayout {
                     EditTextCell.this.onTextChanged(editable);
                 }
 
-                if (multiline) {
+                if (!multiline) {
                     int pos;
                     while ((pos = editable.toString().indexOf("\n")) >= 0) {
                         editable.delete(pos, pos + 1);
@@ -273,8 +302,23 @@ public class EditTextCell extends FrameLayout {
         ignoreEditText = false;
     }
 
+    public void setText(TLRPC.TL_textWithEntities text) {
+        ignoreEditText = true;
+        editText.setText(MessageObject.formatTextWithEntities(text, false));
+        editText.setSelection(editText.getText().length());
+        ignoreEditText = false;
+    }
+
     public CharSequence getText() {
         return editText.getText();
+    }
+
+    public TLRPC.TL_textWithEntities getTextWithEntities() {
+        final TLRPC.TL_textWithEntities text = new TLRPC.TL_textWithEntities();
+        final CharSequence[] message = new CharSequence[]{ getText() };
+        text.entities = MediaDataController.getInstance(UserConfig.selectedAccount).getEntities(message, true);
+        text.text = message[0].toString();
+        return text;
     }
 
     public boolean validate() {

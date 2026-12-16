@@ -1,30 +1,11 @@
-/*
- * Copyright (C) 2019-2024 qwq233 <qwq233@qwq2333.top>
- * https://github.com/qwq233/Nullgram
- *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * as published by the Free Software Foundation; either version 2
- * of the License, or (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License along with this software.
- *  If not, see
- * <https://www.gnu.org/licenses/>
- */
-
 package org.telegram.tgnet.tl;
 
 import android.graphics.Path;
 
 import org.telegram.messenger.SvgHelper;
-import org.telegram.tgnet.AbstractSerializedData;
 import org.telegram.tgnet.InputSerializedData;
 import org.telegram.tgnet.OutputSerializedData;
+import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
@@ -40,16 +21,8 @@ public class TL_bots {
         public TLRPC.MessageMedia media;
 
         public static botPreviewMedia TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
-            if (botPreviewMedia.constructor != constructor) {
-                if (exception) {
-                    throw new RuntimeException(String.format("can't parse magic %x in botPreviewMedia", constructor));
-                } else {
-                    return null;
-                }
-            }
-            botPreviewMedia result = new botPreviewMedia();
-            result.readParams(stream, exception);
-            return result;
+            final botPreviewMedia result = botPreviewMedia.constructor != constructor ? null : new botPreviewMedia();
+            return TLdeserialize(botPreviewMedia.class, result, stream, constructor, exception);
         }
 
         @Override
@@ -196,16 +169,8 @@ public class TL_bots {
         public ArrayList<String> lang_codes = new ArrayList<>();
 
         public static previewInfo TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
-            if (previewInfo.constructor != constructor) {
-                if (exception) {
-                    throw new RuntimeException(String.format("can't parse magic %x in previewInfo", constructor));
-                } else {
-                    return null;
-                }
-            }
-            previewInfo result = new previewInfo();
-            result.readParams(stream, exception);
-            return result;
+            final previewInfo result = previewInfo.constructor != constructor ? null : new previewInfo();
+            return TLdeserialize(previewInfo.class, result, stream, constructor, exception);
         }
 
         @Override
@@ -239,17 +204,17 @@ public class TL_bots {
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
             stream.writeInt32(flags);
-            if ((flags & 4) != 0) {
+            if (hasFlag(flags, 4)) {
                 bot.serializeToStream(stream);
             }
             stream.writeString(lang_code);
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 stream.writeString(name);
             }
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 stream.writeString(about);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 stream.writeString(description);
             }
         }
@@ -269,7 +234,7 @@ public class TL_bots {
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
             stream.writeInt32(flags);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 bot.serializeToStream(stream);
             }
             stream.writeString(lang_code);
@@ -315,7 +280,7 @@ public class TL_bots {
     public static abstract class BotInfo extends TLObject {
         public long user_id;
         public String description;
-        public ArrayList<TLRPC.TL_botCommand> commands = new ArrayList<>();
+        public ArrayList<TLRPC.BotCommand> commands = new ArrayList<>();
         public int version;
         public BotMenuButton menu_button;
         public int flags;
@@ -324,46 +289,35 @@ public class TL_bots {
         public boolean has_preview_medias;
         public String privacy_policy_url;
         public botAppSettings app_settings;
-        public botVerifierSettings verifier_settings;
+        public BotVerifierSettings verifier_settings;
 
         public static BotInfo TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
-            BotInfo result = null;
+            return TLdeserialize(BotInfo.class, fromConstructor(constructor), stream, constructor, exception);
+        }
+
+        private static BotInfo fromConstructor(int constructor) {
             switch (constructor) {
                 case TL_botInfo_layer140.constructor:
-                    result = new TL_botInfo_layer140();
-                    break;
+                    return new TL_botInfo_layer140();
                 case TL_botInfoEmpty_layer48.constructor:
-                    result = new TL_botInfoEmpty_layer48();
-                    break;
+                    return new TL_botInfoEmpty_layer48();
                 case TL_botInfo_layer131.constructor:
-                    result = new TL_botInfo_layer131();
-                    break;
+                    return new TL_botInfo_layer131();
                 case TL_botInfo_layer48.constructor:
-                    result = new TL_botInfo_layer48();
-                    break;
+                    return new TL_botInfo_layer48();
                 case TL_botInfo_layer139.constructor:
-                    result = new TL_botInfo_layer139();
-                    break;
+                    return new TL_botInfo_layer139();
                 case TL_botInfo_layer185.constructor:
-                    result = new TL_botInfo_layer185();
-                    break;
+                    return new TL_botInfo_layer185();
                 case TL_botInfo_layer192.constructor:
-                    result = new TL_botInfo_layer192();
-                    break;
+                    return new TL_botInfo_layer192();
                 case TL_botInfo_layer195.constructor:
-                    result = new TL_botInfo_layer195();
-                    break;
+                    return new TL_botInfo_layer195();
                 case TL_botInfo.constructor:
-                    result = new TL_botInfo();
-                    break;
+                    return new TL_botInfo();
+                default:
+                    return null;
             }
-            if (result == null && exception) {
-                throw new RuntimeException(String.format("can't parse magic %x in BotInfo", constructor));
-            }
-            if (result != null) {
-                result.readParams(stream, exception);
-            }
-            return result;
         }
     }
 
@@ -383,7 +337,7 @@ public class TL_bots {
         public void readParams(InputSerializedData stream, boolean exception) {
             user_id = stream.readInt32(exception);
             description = stream.readString(exception);
-            commands = Vector.deserialize(stream, TLRPC.TL_botCommand::TLdeserialize, exception);
+            commands = Vector.deserialize(stream, TLRPC.BotCommand::TLdeserialize, exception);
         }
 
         public void serializeToStream(OutputSerializedData stream) {
@@ -403,7 +357,7 @@ public class TL_bots {
             version = stream.readInt32(exception);
             stream.readString(exception);
             description = stream.readString(exception);
-            commands = Vector.deserialize(stream, TLRPC.TL_botCommand::TLdeserialize, exception);
+            commands = Vector.deserialize(stream, TLRPC.BotCommand::TLdeserialize, exception);
         }
 
         public void serializeToStream(OutputSerializedData stream) {
@@ -423,7 +377,7 @@ public class TL_bots {
         public void readParams(InputSerializedData stream, boolean exception) {
             user_id = stream.readInt64(exception);
             description = stream.readString(exception);
-            commands = Vector.deserialize(stream, TLRPC.TL_botCommand::TLdeserialize, exception);
+            commands = Vector.deserialize(stream, TLRPC.BotCommand::TLdeserialize, exception);
         }
 
         public void serializeToStream(OutputSerializedData stream) {
@@ -439,65 +393,65 @@ public class TL_bots {
 
         public void readParams(InputSerializedData stream, boolean exception) {
             flags = stream.readInt32(exception);
-            has_preview_medias = (flags & 64) != 0;
-            if ((flags & 1) != 0) {
+            has_preview_medias = hasFlag(flags, FLAG_6);
+            if (hasFlag(flags, 1)) {
                 user_id = stream.readInt64(exception);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 description = stream.readString(exception);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 description_photo = TLRPC.Photo.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 32) != 0) {
+            if (hasFlag(flags, FLAG_5)) {
                 description_document = TLRPC.Document.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 4) != 0) {
-                commands = Vector.deserialize(stream, TLRPC.TL_botCommand::TLdeserialize, exception);
+            if (hasFlag(flags, 4)) {
+                commands = Vector.deserialize(stream, TLRPC.BotCommand::TLdeserialize, exception);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 menu_button = BotMenuButton.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 128) != 0) {
+            if (hasFlag(flags, FLAG_7)) {
                 privacy_policy_url = stream.readString(exception);
             }
-            if ((flags & 256) != 0) {
+            if (hasFlag(flags, FLAG_8)) {
                 app_settings = botAppSettings.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 512) != 0) {
-                verifier_settings = botVerifierSettings.TLdeserialize(stream, stream.readInt32(exception), exception);
+            if (hasFlag(flags, FLAG_9)) {
+                verifier_settings = BotVerifierSettings.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
         }
 
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
-            flags = has_preview_medias ? flags | 64 : flags &~ 64;
+            flags = setFlag(flags, FLAG_6, has_preview_medias);
             stream.writeInt32(flags);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 stream.writeInt64(user_id);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 stream.writeString(description);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 description_photo.serializeToStream(stream);
             }
-            if ((flags & 32) != 0) {
+            if (hasFlag(flags, FLAG_5)) {
                 description_document.serializeToStream(stream);
             }
-            if ((flags & 4) != 0) {
+            if (hasFlag(flags, 4)) {
                 Vector.serialize(stream, commands);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 menu_button.serializeToStream(stream);
             }
-            if ((flags & 128) != 0) {
+            if (hasFlag(flags, FLAG_7)) {
                 stream.writeString(privacy_policy_url);
             }
-            if ((flags & 256) != 0) {
+            if (hasFlag(flags, FLAG_8)) {
                 app_settings.serializeToStream(stream);
             }
-            if ((flags & 512) != 0) {
+            if (hasFlag(flags, FLAG_9)) {
                 verifier_settings.serializeToStream(stream);
             }
         }
@@ -508,59 +462,59 @@ public class TL_bots {
 
         public void readParams(InputSerializedData stream, boolean exception) {
             flags = stream.readInt32(exception);
-            has_preview_medias = (flags & 64) != 0;
-            if ((flags & 1) != 0) {
+            has_preview_medias = hasFlag(flags, FLAG_6);
+            if (hasFlag(flags, 1)) {
                 user_id = stream.readInt64(exception);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 description = stream.readString(exception);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 description_photo = TLRPC.Photo.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 32) != 0) {
+            if (hasFlag(flags, FLAG_5)) {
                 description_document = TLRPC.Document.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 4) != 0) {
-                commands = Vector.deserialize(stream, TLRPC.TL_botCommand::TLdeserialize, exception);
+            if (hasFlag(flags, 4)) {
+                commands = Vector.deserialize(stream, TLRPC.BotCommand::TLdeserialize, exception);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 menu_button = BotMenuButton.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 128) != 0) {
+            if (hasFlag(flags, FLAG_7)) {
                 privacy_policy_url = stream.readString(exception);
             }
-            if ((flags & 256) != 0) {
+            if (hasFlag(flags, FLAG_8)) {
                 app_settings = botAppSettings.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
         }
 
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
-            flags = has_preview_medias ? flags | 64 : flags &~ 64;
+            flags = setFlag(flags, FLAG_6, has_preview_medias);
             stream.writeInt32(flags);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 stream.writeInt64(user_id);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 stream.writeString(description);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 description_photo.serializeToStream(stream);
             }
-            if ((flags & 32) != 0) {
+            if (hasFlag(flags, FLAG_5)) {
                 description_document.serializeToStream(stream);
             }
-            if ((flags & 4) != 0) {
+            if (hasFlag(flags, 4)) {
                 Vector.serialize(stream, commands);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 menu_button.serializeToStream(stream);
             }
-            if ((flags & 128) != 0) {
+            if (hasFlag(flags, FLAG_7)) {
                 stream.writeString(privacy_policy_url);
             }
-            if ((flags & 256) != 0) {
+            if (hasFlag(flags, FLAG_8)) {
                 app_settings.serializeToStream(stream);
             }
         }
@@ -572,53 +526,53 @@ public class TL_bots {
 
         public void readParams(InputSerializedData stream, boolean exception) {
             flags = stream.readInt32(exception);
-            has_preview_medias = (flags & 64) != 0;
-            if ((flags & 1) != 0) {
+            has_preview_medias = hasFlag(flags, FLAG_6);
+            if (hasFlag(flags, 1)) {
                 user_id = stream.readInt64(exception);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 description = stream.readString(exception);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 description_photo = TLRPC.Photo.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 32) != 0) {
+            if (hasFlag(flags, FLAG_5)) {
                 description_document = TLRPC.Document.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 4) != 0) {
-                commands = Vector.deserialize(stream, TLRPC.TL_botCommand::TLdeserialize, exception);
+            if (hasFlag(flags, 4)) {
+                commands = Vector.deserialize(stream, TLRPC.BotCommand::TLdeserialize, exception);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 menu_button = BotMenuButton.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 128) != 0) {
+            if (hasFlag(flags, FLAG_7)) {
                 privacy_policy_url = stream.readString(exception);
             }
         }
 
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
-            flags = has_preview_medias ? flags | 64 : flags &~ 64;
+            flags = setFlag(flags, FLAG_6, has_preview_medias);
             stream.writeInt32(flags);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 stream.writeInt64(user_id);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 stream.writeString(description);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 description_photo.serializeToStream(stream);
             }
-            if ((flags & 32) != 0) {
+            if (hasFlag(flags, FLAG_5)) {
                 description_document.serializeToStream(stream);
             }
-            if ((flags & 4) != 0) {
+            if (hasFlag(flags, 4)) {
                 Vector.serialize(stream, commands);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 menu_button.serializeToStream(stream);
             }
-            if ((flags & 128) != 0) {
+            if (hasFlag(flags, FLAG_7)) {
                 stream.writeString(privacy_policy_url);
             }
         }
@@ -630,47 +584,47 @@ public class TL_bots {
 
         public void readParams(InputSerializedData stream, boolean exception) {
             flags = stream.readInt32(exception);
-            has_preview_medias = (flags & 64) != 0;
-            if ((flags & 1) != 0) {
+            has_preview_medias = hasFlag(flags, FLAG_6);
+            if (hasFlag(flags, 1)) {
                 user_id = stream.readInt64(exception);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 description = stream.readString(exception);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 description_photo = TLRPC.Photo.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 32) != 0) {
+            if (hasFlag(flags, FLAG_5)) {
                 description_document = TLRPC.Document.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
-            if ((flags & 4) != 0) {
-                commands = Vector.deserialize(stream, TLRPC.TL_botCommand::TLdeserialize, exception);
+            if (hasFlag(flags, 4)) {
+                commands = Vector.deserialize(stream, TLRPC.BotCommand::TLdeserialize, exception);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 menu_button = BotMenuButton.TLdeserialize(stream, stream.readInt32(exception), exception);
             }
         }
 
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
-            flags = has_preview_medias ? flags | 64 : flags &~ 64;
+            flags = setFlag(flags, FLAG_6, has_preview_medias);
             stream.writeInt32(flags);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 stream.writeInt64(user_id);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 stream.writeString(description);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 description_photo.serializeToStream(stream);
             }
-            if ((flags & 32) != 0) {
+            if (hasFlag(flags, FLAG_5)) {
                 description_document.serializeToStream(stream);
             }
-            if ((flags & 4) != 0) {
+            if (hasFlag(flags, 4)) {
                 Vector.serialize(stream, commands);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 menu_button.serializeToStream(stream);
             }
         }
@@ -683,7 +637,7 @@ public class TL_bots {
         public void readParams(InputSerializedData stream, boolean exception) {
             user_id = stream.readInt64(exception);
             description = stream.readString(exception);
-            commands = Vector.deserialize(stream, TLRPC.TL_botCommand::TLdeserialize, exception);
+            commands = Vector.deserialize(stream, TLRPC.BotCommand::TLdeserialize, exception);
             menu_button = BotMenuButton.TLdeserialize(stream, stream.readInt32(exception), exception);
         }
 
@@ -711,13 +665,7 @@ public class TL_bots {
                     result = new TL_botMenuButtonCommands();
                     break;
             }
-            if (result == null && exception) {
-                throw new RuntimeException(String.format("can't parse magic %x in BotMenuButton", constructor));
-            }
-            if (result != null) {
-                result.readParams(stream, exception);
-            }
-            return result;
+            return TLdeserialize(BotMenuButton.class, result, stream, constructor, exception);
         }
     }
 
@@ -883,21 +831,13 @@ public class TL_bots {
         public ArrayList<TLRPC.User> users = new ArrayList<>();
 
         public static popularAppBots TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
-            if (popularAppBots.constructor != constructor) {
-                if (exception) {
-                    throw new RuntimeException(String.format("can't parse magic %x in TL_bots_popularAppBots", constructor));
-                } else {
-                    return null;
-                }
-            }
-            popularAppBots result = new popularAppBots();
-            result.readParams(stream, exception);
-            return result;
+            final popularAppBots result = popularAppBots.constructor != constructor ? null : new popularAppBots();
+            return TLdeserialize(popularAppBots.class, result, stream, constructor, exception);
         }
 
         public void readParams(InputSerializedData stream, boolean exception) {
             flags = stream.readInt32(exception);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 next_offset = stream.readString(exception);
             }
             users = Vector.deserialize(stream, TLRPC.User::TLdeserialize, exception);
@@ -906,7 +846,7 @@ public class TL_bots {
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
             stream.writeInt32(flags);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 stream.writeString(next_offset);
             }
             Vector.serialize(stream, users);
@@ -925,35 +865,27 @@ public class TL_bots {
         public int header_dark_color;
 
         public static botAppSettings TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
-            if (botAppSettings.constructor != constructor) {
-                if (exception) {
-                    throw new RuntimeException(String.format("can't parse magic %x in botAppSettings", constructor));
-                } else {
-                    return null;
-                }
-            }
-            botAppSettings result = new botAppSettings();
-            result.readParams(stream, exception);
-            return result;
+            final botAppSettings result = botAppSettings.constructor != constructor ? null : new botAppSettings();
+            return TLdeserialize(botAppSettings.class, result, stream, constructor, exception);
         }
 
         @Override
         public void readParams(InputSerializedData stream, boolean exception) {
             flags = stream.readInt32(exception);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 placeholder_path = stream.readByteArray(exception);
                 placeholder_svg_path = SvgHelper.doPath(SvgHelper.decompress(placeholder_path));
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 background_color = stream.readInt32(exception);
             }
-            if ((flags & 4) != 0) {
+            if (hasFlag(flags, 4)) {
                 background_dark_color = stream.readInt32(exception);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 header_color = stream.readInt32(exception);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 header_dark_color = stream.readInt32(exception);
             }
         }
@@ -962,19 +894,19 @@ public class TL_bots {
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
             stream.writeInt32(flags);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 stream.writeByteArray(placeholder_path);
             }
-            if ((flags & 2) != 0) {
+            if (hasFlag(flags, 2)) {
                 stream.writeInt32(background_color);
             }
-            if ((flags & 4) != 0) {
+            if (hasFlag(flags, 4)) {
                 stream.writeInt32(background_dark_color);
             }
-            if ((flags & 8) != 0) {
+            if (hasFlag(flags, 8)) {
                 stream.writeInt32(header_color);
             }
-            if ((flags & 16) != 0) {
+            if (hasFlag(flags, 16)) {
                 stream.writeInt32(header_dark_color);
             }
         }
@@ -1039,7 +971,7 @@ public class TL_bots {
             stream.writeInt32(flags);
             bot.serializeToStream(stream);
             stream.writeInt32(commission_permille);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, 1)) {
                 stream.writeInt32(duration_months);
             }
         }
@@ -1059,77 +991,109 @@ public class TL_bots {
         }
     }
 
-    public static class botVerifierSettings extends TLObject {
+    public static abstract class BotVerifierSettings extends TLObject {
         public static final int constructor = 0xb0cd6617;
 
         public int flags;
         public boolean can_modify_custom_description;
         public long icon;
         public String company;
-        public String custom_description;
+        public TLRPC.TL_textWithEntities custom_description;
 
-        public static botVerifierSettings TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
-            if (botVerifierSettings.constructor != constructor) {
-                if (exception) {
-                    throw new RuntimeException(String.format("can't parse magic %x in TL_bots.botVerifierSettings", constructor));
-                } else {
+        public static BotVerifierSettings TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            return TLdeserialize(BotVerifierSettings.class, fromConstructor(constructor), stream, constructor, exception);
+        }
+
+        private static BotVerifierSettings fromConstructor(int constructor) {
+            switch (constructor) {
+                case TL_botVerifierSettings.constructor:
+                    return new TL_botVerifierSettings();
+                case TL_botVerifierSettings_layer229.constructor:
+                    return new TL_botVerifierSettings_layer229();
+                default:
                     return null;
-                }
-            }
-            botVerifierSettings result = new botVerifierSettings();
-            result.readParams(stream, exception);
-            return result;
-        }
-
-        @Override
-        public void readParams(InputSerializedData stream, boolean exception) {
-            flags = stream.readInt32(exception);
-            can_modify_custom_description = (flags & 2) != 0;
-            icon = stream.readInt64(exception);
-            company = stream.readString(exception);
-            if ((flags & 1) != 0) {
-                custom_description = stream.readString(exception);
-            }
-        }
-
-        @Override
-        public void serializeToStream(OutputSerializedData stream) {
-            stream.writeInt32(constructor);
-            flags = can_modify_custom_description ? flags | 2 : flags &~ 2;
-            stream.writeInt32(flags);
-            stream.writeInt64(icon);
-            stream.writeString(company);
-            if ((flags & 1) != 0) {
-                stream.writeString(custom_description);
             }
         }
     }
 
-    public static class botVerification extends TLObject {
-        public static final int constructor = 0xf93cd45c;
+    public static class TL_botVerifierSettings extends BotVerifierSettings {
+        public static final int constructor = 0xA12AEFFF;
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            flags = stream.readInt32(exception);
+            can_modify_custom_description = hasFlag(flags, FLAG_1);
+            icon = stream.readInt64(exception);
+            company = stream.readString(exception);
+            if (hasFlag(flags, FLAG_0)) {
+                custom_description = TLRPC.TL_textWithEntities.TLdeserialize(stream, stream.readInt32(exception), exception);
+            }
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            flags = setFlag(flags, FLAG_0, custom_description != null);
+            flags = setFlag(flags, FLAG_1, can_modify_custom_description);
+            stream.writeInt32(flags);
+            stream.writeInt64(icon);
+            stream.writeString(company);
+            if (hasFlag(flags, FLAG_0)) {
+                custom_description.serializeToStream(stream);
+            }
+        }
+    }
+
+    public static class TL_botVerifierSettings_layer229 extends TL_botVerifierSettings {
+        public static final int constructor = 0xB0CD6617;
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            flags = stream.readInt32(exception);
+            can_modify_custom_description = hasFlag(flags, FLAG_1);
+            icon = stream.readInt64(exception);
+            company = stream.readString(exception);
+            if (hasFlag(flags, FLAG_0)) {
+                custom_description = new TLRPC.TL_textWithEntities();
+                custom_description.text = stream.readString(exception);
+            }
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            flags = setFlag(flags, FLAG_0, custom_description != null);
+            flags = setFlag(flags, FLAG_1, can_modify_custom_description);
+            stream.writeInt32(flags);
+            stream.writeInt64(icon);
+            stream.writeString(company);
+            if (hasFlag(flags, FLAG_0)) {
+                stream.writeString(custom_description.text);
+            }
+        }
+    }
+
+    public static class BotVerification extends TLObject {
+        public static final int constructor = 0xf72e0ed9;
 
         public long bot_id;
         public long icon;
-        public String description;
+        public TLRPC.TL_textWithEntities description;
 
-        public static botVerification TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
-            if (botVerification.constructor != constructor) {
-                if (exception) {
-                    throw new RuntimeException(String.format("can't parse magic %x in TL_bots.botVerification", constructor));
-                } else {
-                    return null;
-                }
+        public static BotVerification TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            BotVerification result = null;
+            switch (constructor) {
+                case BotVerification.constructor:
+                    result = new BotVerification();
+                    break;
+                case botVerification_layer229.constructor:
+                    result = new botVerification_layer229();
+                    break;
             }
-            botVerification result = new botVerification();
-            result.readParams(stream, exception);
-            return result;
+            return TLdeserialize(BotVerification.class, result, stream, constructor, exception);
         }
 
         @Override
         public void readParams(InputSerializedData stream, boolean exception) {
             bot_id = stream.readInt64(exception);
             icon = stream.readInt64(exception);
-            description = stream.readString(exception);
+            description = TLRPC.TL_textWithEntities.TLdeserialize(stream, stream.readInt32(exception), exception);
         }
 
         @Override
@@ -1137,38 +1101,56 @@ public class TL_bots {
             stream.writeInt32(constructor);
             stream.writeInt64(bot_id);
             stream.writeInt64(icon);
-            stream.writeString(description);
+            description.serializeToStream(stream);
         }
     }
-
-    public static class setCustomVerification extends TLObject {
-        public static final int constructor = 0x8b89dfbd;
-
-        public int flags;
-        public boolean enabled;
-        public TLRPC.InputUser bot;
-        public TLRPC.InputPeer peer;
-        public String custom_description;
+    public static class botVerification_layer229 extends BotVerification {
+        public static final int constructor = 0xf93cd45c;
 
         @Override
-        public TLObject deserializeResponse(InputSerializedData stream, int constructor, boolean exception) {
-            return TLRPC.Bool.TLdeserialize(stream, constructor, exception);
+        public void readParams(InputSerializedData stream, boolean exception) {
+            bot_id = stream.readInt64(exception);
+            icon = stream.readInt64(exception);
+            description = new TLRPC.TL_textWithEntities();
+            description.text = stream.readString(exception);
         }
 
         @Override
         public void serializeToStream(OutputSerializedData stream) {
             stream.writeInt32(constructor);
-            flags = enabled ? flags | 2 : flags &~ 2;
+            stream.writeInt64(bot_id);
+            stream.writeInt64(icon);
+            stream.writeString(description == null ? "" : description.text);
+        }
+    }
+
+    public static class setCustomVerification extends TLMethod<TLRPC.Bool> {
+        public static final int constructor = 0xF4946757;
+
+        public int flags;
+        public boolean enabled;
+        public TLRPC.InputUser bot;
+        public TLRPC.InputPeer peer;
+        public TLRPC.TL_textWithEntities custom_description;
+
+        public TLRPC.Bool deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.Bool.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            flags = setFlag(flags, FLAG_0, bot != null);
+            flags = setFlag(flags, FLAG_1, enabled);
+            flags = setFlag(flags, FLAG_2, custom_description != null);
             stream.writeInt32(flags);
-            if ((flags & 1) != 0) {
+            if (hasFlag(flags, FLAG_0)) {
                 bot.serializeToStream(stream);
             }
             peer.serializeToStream(stream);
-            if ((flags & 4) != 0) {
-                stream.writeString(custom_description);
+            if (hasFlag(flags, FLAG_2)) {
+                custom_description.serializeToStream(stream);
             }
         }
-
     }
 
     public static class getBotRecommendations extends TLObject {
@@ -1188,4 +1170,294 @@ public class TL_bots {
         }
     }
 
+    public static class exportedBotToken extends TLObject {
+        public static final int constructor = 0x3c60b621;
+
+        public String token;
+
+        public static exportedBotToken TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final exportedBotToken result = exportedBotToken.constructor != constructor ? null : new exportedBotToken();
+            return TLdeserialize(exportedBotToken.class, result, stream, constructor, exception);
+        }
+
+        @Override
+        public void readParams(InputSerializedData stream, boolean exception) {
+            token = stream.readString(exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeString(token);
+        }
+    }
+
+    public static class checkUsername extends TLMethod<TLRPC.Bool> {
+        public static final int constructor = 0x87f2219b;
+
+        public String username;
+
+        @Override
+        public TLRPC.Bool deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.Bool.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeString(username);
+        }
+    }
+
+    public static class requestedButton extends TLObject {
+        public static final int constructor = 0xf13bbcd7;
+
+        public String webapp_req_id;
+
+        public static requestedButton TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final requestedButton result = requestedButton.constructor != constructor ? null : new requestedButton();
+            return TLdeserialize(requestedButton.class, result, stream, constructor, exception);
+        }
+
+        @Override
+        public void readParams(InputSerializedData stream, boolean exception) {
+            webapp_req_id = stream.readString(exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeString(webapp_req_id);
+        }
+    }
+
+    public static class createBot extends TLMethod<TLRPC.User> {
+        public static final int constructor = 0xe5b17f2b;
+
+        public int flags;
+        public boolean via_deeplink;
+        public String name;
+        public String username;
+        public TLRPC.InputUser manager_id;
+
+        @Override
+        public TLRPC.User deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.User.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            flags = setFlag(flags, FLAG_0, via_deeplink);
+            stream.writeInt32(flags);
+            stream.writeString(name);
+            stream.writeString(username);
+            manager_id.serializeToStream(stream);
+        }
+    }
+
+    public static class exportBotToken extends TLMethod<TL_bots.exportedBotToken> {
+        public static final int constructor = 0x63b089;
+
+        public long bot_id;
+        public boolean revoke;
+
+        @Override
+        public exportedBotToken deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return exportedBotToken.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt64(bot_id);
+            stream.writeBool(revoke);
+        }
+    }
+
+    public static class getRequestedWebViewButton extends TLMethod<TL_keyboard.KeyboardButton> {
+        public static final int constructor = 0xbf25b7f3;
+
+        public TLRPC.InputUser bot;
+        public String webapp_req_id;
+
+        @Override
+        public TL_keyboard.KeyboardButton deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TL_keyboard.KeyboardButton.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            bot.serializeToStream(stream);
+            stream.writeString(webapp_req_id);
+        }
+    }
+
+    public static class TL_bots_addUsername extends TLMethod<TLRPC.Bool> {
+        public static final int constructor = 0x3501C08A;
+
+        public TLRPC.InputUser bot;
+        public String username;
+
+        public TLRPC.Bool deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.Bool.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            bot.serializeToStream(stream);
+            stream.writeString(username);
+        }
+    }
+
+    public static class TL_bots_removeUsername extends TLMethod<TLRPC.Bool> {
+        public static final int constructor = 0xC704147D;
+
+        public TLRPC.InputUser bot;
+        public String username;
+
+        public TLRPC.Bool deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.Bool.TLdeserialize(stream, constructor, exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            bot.serializeToStream(stream);
+            stream.writeString(username);
+        }
+    }
+
+    /** The widget a bot shows full screen on its profile page (widget-sandbox docs/sdk-v1.md §2.19, §5.15). */
+    public static class TL_botProfileWidget extends TLObject {
+        public static final int constructor = 0x7c1a8022;
+
+        public int flags;
+        public boolean can_query;
+        public boolean background_query;
+        public byte[] payload;
+        public String public_data;
+        public long public_data_hash;
+        public String chat_data;
+
+        public static TL_botProfileWidget TLdeserialize(InputSerializedData stream, int constructor, boolean exception) {
+            final TL_botProfileWidget result = TL_botProfileWidget.constructor != constructor ? null : new TL_botProfileWidget();
+            return TLdeserialize(TL_botProfileWidget.class, result, stream, constructor, exception);
+        }
+
+        @Override
+        public void readParams(InputSerializedData stream, boolean exception) {
+            flags = stream.readInt32(exception);
+            can_query = hasFlag(flags, FLAG_0);
+            background_query = hasFlag(flags, FLAG_1);
+            payload = stream.readByteArray(exception);
+            if (hasFlag(flags, FLAG_2)) {
+                public_data = stream.readString(exception);
+                public_data_hash = stream.readInt64(exception);
+            }
+            if (hasFlag(flags, FLAG_3)) {
+                chat_data = stream.readString(exception);
+            }
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            flags = setFlag(flags, FLAG_0, can_query);
+            flags = setFlag(flags, FLAG_1, background_query);
+            flags = setFlag(flags, FLAG_2, public_data != null);
+            flags = setFlag(flags, FLAG_3, chat_data != null);
+            stream.writeInt32(flags);
+            stream.writeByteArray(payload);
+            if (hasFlag(flags, FLAG_2)) {
+                stream.writeString(public_data);
+                stream.writeInt64(public_data_hash);
+            }
+            if (hasFlag(flags, FLAG_3)) {
+                stream.writeString(chat_data);
+            }
+        }
+    }
+
+    public static class getProfileWidgetQueryAnswer extends TLMethod<TLRPC.TL_messages_botWidgetQueryAnswer> {
+        public static final int constructor = 0x85748074;
+
+        public TLRPC.InputUser bot;
+        public TLRPC.WidgetQueryType query_type;
+        public byte[] data;
+
+        @Override
+        public TLRPC.TL_messages_botWidgetQueryAnswer deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.TL_messages_botWidgetQueryAnswer.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            bot.serializeToStream(stream);
+            query_type.serializeToStream(stream);
+            stream.writeByteArray(data);
+        }
+    }
+
+    public static class getProfileWidgetPublicData extends TLMethod<TLRPC.messages_WidgetPublicData> {
+        public static final int constructor = 0x72a0d773;
+
+        public TLRPC.InputUser bot;
+        public long hash;
+
+        @Override
+        public TLRPC.messages_WidgetPublicData deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.messages_WidgetPublicData.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            bot.serializeToStream(stream);
+            stream.writeInt64(hash);
+        }
+    }
+
+    public static class editProfileWidgetData extends TLMethod<TLRPC.Bool> {
+        public static final int constructor = 0x35ff9572;
+
+        public int flags;
+        public int cache_time;
+        public String public_data;
+
+        @Override
+        public TLRPC.Bool deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.Bool.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt32(flags);
+            if (hasFlag(flags, FLAG_0)) {
+                stream.writeInt32(cache_time);
+            }
+            stream.writeString(public_data);
+        }
+    }
+
+    public static class editProfileWidgetChatData extends TLMethod<TLRPC.Bool> {
+        public static final int constructor = 0xfcc22359;
+
+        public TLRPC.InputUser user_id;
+        public String chat_data;
+
+        @Override
+        public TLRPC.Bool deserializeResponseT(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.Bool.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            user_id.serializeToStream(stream);
+            stream.writeString(chat_data);
+        }
+    }
 }

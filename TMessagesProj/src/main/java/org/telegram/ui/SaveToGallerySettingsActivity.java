@@ -16,6 +16,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.DefaultItemAnimator;
@@ -40,10 +41,12 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextCheckCell;
+import org.telegram.ui.Components.RLottieImageView;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.UserCell;
 import org.telegram.ui.Cells.UserCell2;
@@ -60,6 +63,16 @@ import java.util.ArrayList;
 import java.util.Objects;
 
 public class SaveToGallerySettingsActivity extends BaseFragment {
+
+    private void bindColorfullIconBackground(TextCheckCell cell, int key) {
+        for (int i = 0; i < cell.getChildCount(); ++i) {
+            final View child = cell.getChildAt(i);
+            if (child instanceof RLottieImageView && child.getBackground() != null) {
+                ThemeBind.fillBackground(child, child.getBackground(), ThemeBind.of(key), getResourceProvider());
+                break;
+            }
+        }
+    }
 
     int type;
     long dialogId;
@@ -179,7 +192,7 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
                 }
                 args.putBoolean("allowGlobalSearch", false);
                 DialogsActivity activity = new DialogsActivity(args);
-                activity.setDelegate((fragment, dids, message, param, notify, scheduleDate, topicsFragment) -> {
+                activity.setDelegate((fragment, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
                     Bundle args2 = new Bundle();
                     args2.putLong("dialog_id", dids.get(0).dialogId);
                     args2.putInt("type", type);
@@ -239,7 +252,7 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
             return false;
         });
         frameLayout.addView(recyclerListView);
-        frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(frameLayout, Theme.key_windowBackgroundGray, getResourceProvider());
 
         if (dialogException != null) {
             //  ((ViewGroup.MarginLayoutParams)recyclerListView.getLayoutParams()).bottomMargin = AndroidUtilities.dp()
@@ -252,7 +265,7 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
             textView.setText(isNewException ? LocaleController.getString(R.string.AddException) : LocaleController.getString(R.string.SaveException));
             textView.setGravity(Gravity.CENTER);
             textView.setTypeface(AndroidUtilities.bold());
-            textView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+            ThemeBind.textColor(textView, Theme.key_featuredStickers_buttonText);
             button.addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
             button.setOnClickListener(v -> {
                 if (isNewException) {
@@ -269,7 +282,18 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
         return fragmentView;
     }
 
+    @Keep
+    public int maxVideoSizeRow;
+    @Keep
+    public int addExceptionRow;
+    @Keep
+    public int deleteAllExceptionsRow;
+
     private void updateRows() {
+        maxVideoSizeRow = -1;
+        addExceptionRow = -1;
+        deleteAllExceptionsRow = -1;
+
         boolean animated = !isPaused && adapter != null;
         ArrayList<Item> oldItems = null;
         if (animated) {
@@ -302,6 +326,7 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
 
         if (getSettings().saveVideo) {
             items.add(new Item(VIEW_TYPE_HEADER, LocaleController.getString(R.string.MaxVideoSize)));
+            maxVideoSizeRow = items.size();
             items.add(new Item(VIEW_TYPE_CHOOSER));
             videoDividerRow = items.size();
             items.add(new Item(VIEW_TYPE_DIVIDER_INFO));
@@ -311,6 +336,7 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
 
         if (dialogException == null) {
             exceptionsDialogs = getUserConfig().getSaveGalleryExceptions(type);
+            addExceptionRow = items.size();
             items.add(new Item(VIEW_TYPE_ADD_EXCEPTION));
             boolean added = false;
             for (int i = 0; i < exceptionsDialogs.size(); i++) {
@@ -320,6 +346,7 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
 
             if (added) {
                 items.add(new Item(VIEW_TYPE_DIVIDER));
+                deleteAllExceptionsRow = items.size();
                 items.add(new Item(VIEW_TYPE_DELETE_ALL));
             }
             items.add(new Item(VIEW_TYPE_DIVIDER_LAST));
@@ -350,22 +377,21 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
                     }
                     userCell2.setData(object, null, null, 0);
                     view = userCell2;
-                    view.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, SaveToGallerySettingsActivity.this.getResourceProvider());
                     break;
                 case VIEW_TYPE_CHAT:
                     view = new UserCell(parent.getContext(), 4, 0, false, false);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_ADD_EXCEPTION:
                     TextCell textCell = new TextCell(parent.getContext());
                     textCell.setTextAndIcon(LocaleController.getString(R.string.NotificationsAddAnException), R.drawable.msg_contact_add, true);
                     textCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
                     view = textCell;
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_DIVIDER_LAST:
                     view = new ShadowSectionCell(parent.getContext());
-                    view.setBackgroundDrawable(Theme.getThemedDrawable(getContext(), R.drawable.greydivider_bottom, Theme.getColor(Theme.key_windowBackgroundGrayShadow, getResourceProvider())));
                     break;
                 case VIEW_TYPE_DIVIDER:
                     view = new ShadowSectionCell(parent.getContext());
@@ -375,17 +401,17 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
                     textCell.setText(LocaleController.getString(R.string.NotificationsDeleteAllException), false);
                     textCell.setColors(-1, Theme.key_text_RedRegular);
                     view = textCell;
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_HEADER:
                     HeaderCell headerCell = new HeaderCell(parent.getContext());
                     view = headerCell;
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_TOGGLE:
                     TextCheckCell textCheckCell = new TextCheckCell(parent.getContext());
                     view = textCheckCell;
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_DIVIDER_INFO:
                     TextInfoPrivacyCell textInfoPrivacyCell = new TextInfoPrivacyCell(parent.getContext());
@@ -486,7 +512,7 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
                     slideChooseView.delegate.onSeekBarDrag(false, slideChooseView.getProgress());
 
                     view = linearLayout;
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
             }
             view.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -504,9 +530,11 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
                 if (position == savePhotosRow) {
                     cell.setTextAndCheck(LocaleController.getString(R.string.SaveToGalleryPhotos), settings.savePhoto, true);
                     cell.setColorfullIcon(getThemedColor(Theme.key_statisticChartLine_lightblue), R.drawable.msg_filled_data_photos);
+                    bindColorfullIconBackground(cell, Theme.key_statisticChartLine_lightblue);
                 } else {
                     cell.setTextAndCheck(LocaleController.getString(R.string.SaveToGalleryVideos), settings.saveVideo, false);
                     cell.setColorfullIcon(getThemedColor(Theme.key_statisticChartLine_green), R.drawable.msg_filled_data_videos);
+                    bindColorfullIconBackground(cell, Theme.key_statisticChartLine_green);
                 }
 
             } else if (items.get(position).viewType == VIEW_TYPE_DIVIDER_INFO) {

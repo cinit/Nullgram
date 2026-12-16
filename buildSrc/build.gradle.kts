@@ -22,7 +22,7 @@ plugins {
     `kotlin-dsl`
 }
 
-val java = JavaVersion.VERSION_17
+val java = JavaVersion.VERSION_21
 
 repositories {
     google()
@@ -30,8 +30,8 @@ repositories {
     mavenCentral()
 
     dependencies {
-        //noinspection UseTomlInstead
-        implementation("org.eclipse.jgit:org.eclipse.jgit:7.3.0.202506031305-r")
+        implementation(libs.jgit)
+        implementation(libs.gson)
     }
 }
 

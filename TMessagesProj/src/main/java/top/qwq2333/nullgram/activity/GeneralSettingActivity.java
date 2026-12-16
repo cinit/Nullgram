@@ -23,18 +23,24 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.text.TextUtils;
 import android.transition.TransitionManager;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.core.text.HtmlCompat;
 import androidx.core.util.Pair;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LanguageDetector;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.DrawerLayoutContainer;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
@@ -45,6 +51,7 @@ import org.telegram.ui.Cells.TextDetailSettingsCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.RecyclerListView;
 
 import java.util.ArrayList;
@@ -72,6 +79,7 @@ public class GeneralSettingActivity extends BaseActivity {
     private int avatarBackgroundBlurRow;
     private int avatarBackgroundDarkenRow;
     private int largeAvatarAsBackgroundRow;
+    private int disableProfileAvatarBlurRow;
     private int hidePhoneRow;
     private int drawer2Row;
 
@@ -89,15 +97,19 @@ public class GeneralSettingActivity extends BaseActivity {
     private int showBotAPIRow;
     private int showExactNumberRow;
     private int showExactTimeRow;
+    private int disableAiEditorRow;
     private int disableInstantCameraRow;
     private int disableUndoRow;
     private int skipOpenLinkConfirmRow;
     private int tabsTitleTypeRow;
+    private int customSavePathRow;
     private int openArchiveOnPullRow;
     private int hideAllTabRow;
     private int ignoreMutedCountRow;
     private int disableSharePhoneWithContactByDefaultRow;
     private int ignoreUserSpecifiedReplyColorRow;
+    private int forceChatBlurRow;
+    private int alwaysShowDownloadIconRow;
 
 
     private int devicesRow;
@@ -121,6 +133,11 @@ public class GeneralSettingActivity extends BaseActivity {
     }
 
     @Override
+    public int getDrawable() {
+        return R.drawable.msg_theme;
+    }
+
+    @Override
     protected String getActionBarTitle() {
         return LocaleController.getString("General", R.string.General);
     }
@@ -131,6 +148,11 @@ public class GeneralSettingActivity extends BaseActivity {
             Config.toggleShowBotAPIID();
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(Config.showBotAPIID);
+            }
+        } else if (position == disableProfileAvatarBlurRow) {
+            Config.toggleDisableProfileAvatarBlur();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(Config.disableProfileAvatarBlur);
             }
         } else if (position == hidePhoneRow) {
             Config.toggleHidePhone();
@@ -187,6 +209,11 @@ public class GeneralSettingActivity extends BaseActivity {
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(Config.showExactTime);
             }
+        } else if (position == disableAiEditorRow) {
+            Config.toggleDisableAiEditor();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(Config.disableAiEditor);
+            }
         } else if (position == disableInstantCameraRow) {
             Config.toggleDisableInstantCamera();
             if (view instanceof TextCheckCell) {
@@ -212,6 +239,16 @@ public class GeneralSettingActivity extends BaseActivity {
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(Config.disableVibration);
             }
+        } else if (position == forceChatBlurRow) {
+            Config.toggleForceChatBlur();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(Config.forceChatBlur);
+            }
+        } else if (position == alwaysShowDownloadIconRow) {
+            Config.toggleAlwaysShowDownloadIcon();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(Config.alwaysShowDownloadIcon);
+            }
         } else if (position == tabsTitleTypeRow) {
             ArrayList<String> arrayList = new ArrayList<>();
             ArrayList<Integer> types = new ArrayList<>();
@@ -226,6 +263,8 @@ public class GeneralSettingActivity extends BaseActivity {
                 listAdapter.notifyItemChanged(tabsTitleTypeRow, PARTIAL);
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogFiltersUpdated);
             });
+        } else if (position == customSavePathRow) {
+            setCustomSavePath(customSavePathRow);
         } else if (position == overrideDevicePerformanceRow) {
             ArrayList<String> arrayList = new ArrayList<>();
             ArrayList<Integer> types = new ArrayList<>();
@@ -393,6 +432,7 @@ public class GeneralSettingActivity extends BaseActivity {
             avatarBackgroundDarkenRow = -1;
             largeAvatarAsBackgroundRow = -1;
         }
+        disableProfileAvatarBlurRow = addRow("disableProfileAvatarBlur");
         hidePhoneRow = addRow("hidePhone");
         drawer2Row = addRow();
 
@@ -420,6 +460,7 @@ public class GeneralSettingActivity extends BaseActivity {
         showBotAPIRow = addRow("showBotAPI");
         showExactNumberRow = addRow("showExactNumber");
         showExactTimeRow = addRow("showExactTime");
+        disableAiEditorRow = addRow("disableAiEditor");
         disableInstantCameraRow = addRow("disableInstantCamera");
         disableUndoRow = addRow("disableUndo");
         skipOpenLinkConfirmRow = addRow("skipOpenLinkConfirm");
@@ -428,7 +469,10 @@ public class GeneralSettingActivity extends BaseActivity {
         ignoreMutedCountRow = addRow("ignoreMutedCount");
         disableSharePhoneWithContactByDefaultRow = addRow("disableSharePhoneWithContactByDefault");
         ignoreUserSpecifiedReplyColorRow = addRow("ignoreUserSpecifiedReplyColor");
+        forceChatBlurRow = addRow("forceChatBlur");
+        alwaysShowDownloadIconRow = addRow("alwaysShowDownloadIcon");
         tabsTitleTypeRow = addRow("tabsTitleType");
+        customSavePathRow = addRow("customSavePath");
         general2Row = addRow();
 
         devicesRow = addRow();
@@ -484,6 +528,8 @@ public class GeneralSettingActivity extends BaseActivity {
                             default -> LocaleController.getString("TabTitleTypeMix", R.string.TabTitleTypeMix);
                         };
                         textCell.setTextAndValue(LocaleController.getString("TabTitleType", R.string.TabTitleType), value, payload, false);
+                    } else if (position == customSavePathRow) {
+                        textCell.setTextAndValue(LocaleController.getString("customSavePath", R.string.customSavePath), Config.getCustomSavePath(), payload, false);
                     } else if (position == overrideDevicePerformanceRow) {
                         String value = switch (Config.getDevicePerformance()) {
                             case Defines.devicePerformanceLow -> LocaleController.getString("DevicePerformanceLow", R.string.DevicePerformanceLow);
@@ -572,12 +618,16 @@ public class GeneralSettingActivity extends BaseActivity {
                     textCell.setEnabled(true, null);
                     if (position == showBotAPIRow) {
                         textCell.setTextAndCheck(LocaleController.getString("showBotAPIID", R.string.showBotAPIID), Config.showBotAPIID, true);
+                    } else if (position == disableProfileAvatarBlurRow) {
+                        textCell.setTextAndCheck(LocaleController.getString("disableProfileAvatarBlur", R.string.disableProfileAvatarBlur), Config.disableProfileAvatarBlur, true);
                     } else if (position == hidePhoneRow) {
                         textCell.setTextAndCheck(LocaleController.getString("hidePhone", R.string.hidePhone), Config.hidePhone, true);
                     } else if (position == showExactNumberRow) {
                         textCell.setTextAndCheck(LocaleController.getString("showExactNumber", R.string.showExactNumber), Config.showExactNumber, true);
                     } else if (position == showExactTimeRow) {
                         textCell.setTextAndCheck(LocaleController.getString("showExactTime", R.string.showExactTime), Config.showExactTime, true);
+                    } else if (position == disableAiEditorRow) {
+                        textCell.setTextAndCheck(LocaleController.getString("disableAiEditor", R.string.disableAiEditor), Config.disableAiEditor, true);
                     } else if (position == disableInstantCameraRow) {
                         textCell.setTextAndCheck(LocaleController.getString("disableInstantCamera", R.string.disableInstantCamera), Config.disableInstantCamera, true);
                     } else if (position == disableUndoRow) {
@@ -609,6 +659,12 @@ public class GeneralSettingActivity extends BaseActivity {
                     } else if (position == ignoreUserSpecifiedReplyColorRow) {
                         textCell.setTextAndCheck(LocaleController.getString("ignoreUserSpecifiedReplyColor", R.string.ignoreUserSpecifiedReplyColor),
                             Config.ignoreUserSpecifiedReplyColor, true);
+                    } else if (position == forceChatBlurRow) {
+                        textCell.setTextAndCheck(LocaleController.getString("forceChatBlur", R.string.forceChatBlur),
+                            Config.forceChatBlur, true);
+                    } else if (position == alwaysShowDownloadIconRow) {
+                        textCell.setTextAndCheck(LocaleController.getString("AlwaysShowDownloadIcon", R.string.AlwaysShowDownloadIcon),
+                            Config.alwaysShowDownloadIcon, true);
                     } else if (position == autoDisableBuiltInProxyRow) {
                         textCell.setTextAndValueAndCheck(LocaleController.getString("autoDisableBuiltInProxy", R.string.autoDisableBuiltInProxy),
                             LocaleController.getString("autoDisableBuiltInProxyDesc", R.string.autoDisableBuiltInProxyDesc),
@@ -710,7 +766,7 @@ public class GeneralSettingActivity extends BaseActivity {
         public int getItemViewType(int position) {
             if (position == general2Row || position == drawer2Row || position == translator2Row || position == devices2Row || position == stories2Row) {
                 return 1;
-            } else if (position == tabsTitleTypeRow || position == translationProviderRow || position == deepLFormalityRow || position == translationTargetRow ||
+            } else if (position == tabsTitleTypeRow || position == customSavePathRow || position == translationProviderRow || position == deepLFormalityRow || position == translationTargetRow ||
                 position == translatorTypeRow || position == doNotTranslateRow || position == overrideDevicePerformanceRow) {
                 return 2;
             } else if (position == generalRow || position == translatorRow || position == devicesRow || position == storiesRow) {
@@ -737,5 +793,55 @@ public class GeneralSettingActivity extends BaseActivity {
             langCodes.add(currentLang);
         }
         return langCodes;
+    }
+
+    private void setCustomSavePath(int pos) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(LocaleController.getString("customSavePath", R.string.customSavePath));
+
+        final EditTextBoldCursor editText = new EditTextBoldCursor(getParentActivity()) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(64), MeasureSpec.EXACTLY));
+            }
+        };
+        editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        editText.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        editText.setText(Config.getCustomSavePath());
+        editText.setHeaderHintColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader));
+        editText.setSingleLine(true);
+        editText.setFocusable(true);
+        editText.setTransformHintToHeader(true);
+        editText.setLineColors(getThemedColor(Theme.key_windowBackgroundWhiteInputField), getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated), getThemedColor(Theme.key_text_RedRegular));
+        editText.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        editText.setBackgroundDrawable(null);
+        editText.requestFocus();
+        editText.setPadding(0, 0, 0, 0);
+        builder.setView(editText);
+
+        builder.setPositiveButton(LocaleController.getString("OK", R.string.OK), (dialogInterface, i) -> {
+            String input = editText.getText().toString().trim();
+            if (input.matches("^[A-Za-z0-9_-]{1,255}$")) {
+                Config.setCustomSavePath(input);
+            } else {
+                Config.setCustomSavePath("Nullgram");
+            }
+            listAdapter.notifyItemChanged(pos, PARTIAL);
+        });
+        builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null);
+        builder.show().setOnShowListener(dialog -> {
+            editText.requestFocus();
+            AndroidUtilities.showKeyboard(editText);
+        });
+        ViewGroup.MarginLayoutParams layoutParams = (ViewGroup.MarginLayoutParams) editText.getLayoutParams();
+        if (layoutParams != null) {
+            if (layoutParams instanceof FrameLayout.LayoutParams) {
+                ((FrameLayout.LayoutParams) layoutParams).gravity = Gravity.CENTER_HORIZONTAL;
+            }
+            layoutParams.rightMargin = layoutParams.leftMargin = AndroidUtilities.dp(24);
+            layoutParams.height = AndroidUtilities.dp(36);
+            editText.setLayoutParams(layoutParams);
+        }
+        editText.setSelection(0, editText.getText().length());
     }
 }

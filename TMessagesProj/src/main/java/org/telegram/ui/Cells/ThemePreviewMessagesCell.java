@@ -32,6 +32,7 @@ import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.ChatBackgroundDrawable;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.AnimatedColor;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AvatarDrawable;
@@ -156,6 +157,7 @@ public class ThemePreviewMessagesCell extends LinearLayout {
             }
 
             message1 = new MessageObject(UserConfig.selectedAccount, message, true, false);
+            message1.notime = true;
             message1.forceAvatar = true;
             message1.resetLayout();
             message1.eventId = 1;
@@ -554,8 +556,11 @@ public class ThemePreviewMessagesCell extends LinearLayout {
                 invalidate();
             }
         }
-        shadowDrawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
-        shadowDrawable.draw(canvas);
+        // inside a section the preview has no shadow edge
+        if (!(getParent() instanceof RecyclerListView && ((RecyclerListView) getParent()).hasSections())) {
+            shadowDrawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
+            shadowDrawable.draw(canvas);
+        }
     }
 
     private boolean allowLoadingOnTouch() {

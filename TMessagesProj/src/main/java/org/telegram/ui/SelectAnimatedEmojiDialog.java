@@ -66,6 +66,7 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.LinearInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.view.inputmethod.EditorInfo;
@@ -82,7 +83,7 @@ import androidx.core.math.MathUtils;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.GridLayoutManager;
-import androidx.recyclerview.widget.LinearSmoothScrollerCustom;
+import org.telegram.ui.recyclerview.LinearSmoothScrollerCustom;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -108,6 +109,7 @@ import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
@@ -118,6 +120,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.FixedHeightEmptyCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -144,7 +147,6 @@ import org.telegram.ui.Components.RecyclerAnimationScrollHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SearchStateDrawable;
 import org.telegram.ui.Components.StickerCategoriesListView;
-import org.telegram.ui.Components.Text;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsReactionsSheet;
 
@@ -156,10 +158,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 
-public class SelectAnimatedEmojiDialog extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
+public class SelectAnimatedEmojiDialog extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, Theme.Colorable {
 
     public final static int TYPE_EMOJI_STATUS = 0;
     public final static int TYPE_REACTIONS = 1;
@@ -176,8 +177,9 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
     public final static int TYPE_EMOJI_STATUS_TOP = 12;
     public final static int TYPE_STICKER_SET_EMOJI = 13;
     public final static int TYPE_EFFECTS = 14;
+    public final static int TYPE_AI_STYLE_ICON = 15;
     public boolean isBottom() {
-        return type == TYPE_SET_REPLY_ICON || type == TYPE_EMOJI_STATUS_CHANNEL_TOP || type == TYPE_EMOJI_STATUS_TOP;
+        return type == TYPE_SET_REPLY_ICON || type == TYPE_EMOJI_STATUS_CHANNEL_TOP || type == TYPE_EMOJI_STATUS_TOP || type == TYPE_AI_STYLE_ICON;
     }
 
     private final int SPAN_COUNT_FOR_EMOJI = 8;
@@ -512,6 +514,8 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         this.baseFragment = baseFragment;
         this.includeHint = MessagesController.getGlobalMainSettings().getInt("emoji" + (type == TYPE_EMOJI_STATUS || type == TYPE_EMOJI_STATUS_TOP || type == TYPE_EMOJI_STATUS_CHANNEL || type == TYPE_EMOJI_STATUS_CHANNEL_TOP ? "status" : "reaction") + "usehint", 0) < 3;
         this.accentColor = accentColor;
+        // the default accent comes from the theme: follow theme switches (a caller-passed color is kept)
+        this.accentColorThemed = accentColor == Theme.getColor(Theme.key_windowBackgroundWhiteBlueIcon, resourcesProvider);
 
         selectorPaint.setColor(Theme.getColor(Theme.key_listSelector, resourcesProvider));
         selectorAccentPaint.setColor(ColorUtils.setAlphaComponent(accentColor, 30));
@@ -537,7 +541,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         if (bubbleX != null) {
             bubble1View = new View(context);
             Drawable bubble1Drawable = getResources().getDrawable(R.drawable.shadowed_bubble1).mutate();
-            bubble1Drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.drawableColorFilter(this, bubble1Drawable, Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             bubble1View.setBackground(bubble1Drawable);
             addView(bubble1View, LayoutHelper.createFrame(10, 10, (isBottom() ? Gravity.BOTTOM : Gravity.TOP) | Gravity.LEFT, bubbleX / AndroidUtilities.density + (bubbleRight ? -12 : 4), (isBottom() ? 0 : topMarginDp), 0, (isBottom() ? topMarginDp : 0)));
         }
@@ -554,7 +558,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         };
 
         final boolean needBackgroundShadow = type == TYPE_TOPIC_ICON || type == TYPE_AVATAR_CONSTRUCTOR;
-        final boolean clipWithPath = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || needBackgroundShadow;
+        final boolean clipWithPath = needBackgroundShadow;
         contentView = new FrameLayout(context) {
             private final Path pathApi20 = new Path();
             private final Paint paintApi20 = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -635,7 +639,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             }
         }
 
-        if (type == TYPE_EMOJI_STATUS || type == TYPE_EMOJI_STATUS_TOP || type == TYPE_EMOJI_STATUS_CHANNEL || type == TYPE_EMOJI_STATUS_CHANNEL_TOP || type == TYPE_SET_DEFAULT_REACTION || type == TYPE_SET_REPLY_ICON) {
+        if (type == TYPE_EMOJI_STATUS || type == TYPE_EMOJI_STATUS_TOP || type == TYPE_EMOJI_STATUS_CHANNEL || type == TYPE_EMOJI_STATUS_CHANNEL_TOP || type == TYPE_SET_DEFAULT_REACTION || type == TYPE_SET_REPLY_ICON || type == TYPE_AI_STYLE_ICON) {
             contentView.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
         }
 
@@ -652,7 +656,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                 }
             };
             Drawable bubble2Drawable = getResources().getDrawable(R.drawable.shadowed_bubble2_half);
-            bubble2Drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.drawableColorFilter(this, bubble2Drawable, Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             bubble2View.setBackground(bubble2Drawable);
             addView(bubble2View, LayoutHelper.createFrame(17, 9, (isBottom() ? Gravity.BOTTOM : Gravity.TOP) | Gravity.LEFT, bubbleX / AndroidUtilities.density + (bubbleRight ? -25 : 10), isBottom() ? 0 : 5 + topMarginDp, 0, isBottom() ? 5 + topMarginDp + 9 : 0));
         }
@@ -685,6 +689,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                             SelectAnimatedEmojiDialog.this.emojiTabs = cachedEmojiTabs[showStickers ? 1 : 0];
                             SelectAnimatedEmojiDialog.this.emojiTabs.setVisibility(View.VISIBLE);
                             SelectAnimatedEmojiDialog.this.emojiTabs.toggleEmojiStickersTab.setDrawable(ContextCompat.getDrawable(getContext(), showStickers ? R.drawable.msg_emoji_stickers : R.drawable.msg_emoji_smiles));
+                            SelectAnimatedEmojiDialog.this.emojiTabs.toggleEmojiStickersTab.setContentDescription(LocaleController.getString(showStickers ? R.string.AccDescrStickers : R.string.Emoji));
                             updateRows(true, false, false);
                             layoutManager.scrollToPositionWithOffset(0, 0);
                             return true;
@@ -693,9 +698,6 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                     }
                     int position = 0;
                     int f = 1 + (isGiftsVisible() ? 1 : 0);
-                    if (!isGiftsVisible()) {
-                        index--;
-                    }
                     if (isGiftsVisible() && index == 1) {
                         position = giftsSectionRow;
                     } else if (type == TYPE_AVATAR_CONSTRUCTOR && index == 0) {
@@ -757,7 +759,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                 }
             }
         };
-        emojiTabsShadow.setBackgroundColor(Theme.getColor(Theme.key_divider, resourcesProvider));
+        ThemeBind.backgroundColor(emojiTabsShadow, Theme.key_divider, resourcesProvider);
         if (type != TYPE_EFFECTS && type != TYPE_EXPANDABLE_REACTIONS && type != TYPE_STICKER_SET_EMOJI) {
             contentView.addView(emojiTabsShadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1f / AndroidUtilities.density, Gravity.TOP, 0, 36, 0, 0));
         }
@@ -918,7 +920,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         }
 
         emptyViewText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        emptyViewText.setTextColor(Theme.getColor(Theme.key_chat_emojiPanelEmptyText, resourcesProvider));
+        ThemeBind.textColor(emptyViewText, Theme.key_chat_emojiPanelEmptyText, resourcesProvider);
         emojiSearchEmptyViewImageView = new BackupImageView(context);
         emojiSearchEmptyView = new FrameLayout(context);
         emojiSearchEmptyView.addView(emojiSearchEmptyViewImageView, LayoutHelper.createFrame(36, 36, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 16, 0, 0));
@@ -982,7 +984,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         RecyclerListView.OnItemLongClickListenerExtended onItemLongClick = new RecyclerListView.OnItemLongClickListenerExtended() {
             @Override
             public boolean onItemClick(View view, int position, float x, float y) {
-                if (type == TYPE_TAGS || type == TYPE_STICKER_SET_EMOJI) return false;
+                if (type == TYPE_TAGS || type == TYPE_STICKER_SET_EMOJI || !isLongPressEnabled) return false;
                 if (view instanceof ImageViewEmoji && (type == TYPE_REACTIONS || type == TYPE_EXPANDABLE_REACTIONS)) {
                     incrementHintUse();
                     try {
@@ -1154,14 +1156,14 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             }
         };
         Drawable topGradient = getResources().getDrawable(R.drawable.gradient_top);
-        topGradient.setColorFilter(new PorterDuffColorFilter(AndroidUtilities.multiplyAlphaComponent(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider), .8f), PorterDuff.Mode.SRC_IN));
+        ThemeBind.drawableColorFilter(topGradientView, topGradient, ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuBackground, .8f), resourcesProvider, PorterDuff.Mode.SRC_IN);
         topGradientView.setBackground(topGradient);
         topGradientView.setAlpha(0);
         contentView.addView(topGradientView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 20, Gravity.TOP | Gravity.FILL_HORIZONTAL, 0, 36 + 1f / AndroidUtilities.density, 0, 0));
 
         bottomGradientView = new View(context);
         Drawable bottomGradient = getResources().getDrawable(R.drawable.gradient_bottom);
-        bottomGradient.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider), PorterDuff.Mode.SRC_IN));
+        ThemeBind.drawableColorFilter(this, bottomGradient, Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider, PorterDuff.Mode.SRC_IN);
         if (type == TYPE_EFFECTS) {
             bottomGradientView.setBackground(bottomGradient);
         }
@@ -1235,6 +1237,11 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         });
         builder.show();
         setDim(1f, true);
+    }
+
+    private boolean isLongPressEnabled = true;
+    public void setLongPressEnabled(boolean isEnabled) {
+        this.isLongPressEnabled = isEnabled;
     }
 
     private ValueAnimator dimAnimator;
@@ -1324,6 +1331,35 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
 
     private Drawable premiumStar;
     private ColorFilter premiumStarColorFilter;
+    private boolean accentColorThemed;
+
+    @Override
+    public void updateColors() {
+        try {
+            if (!accentColorThemed) {
+                return;
+            }
+            final int color = Theme.getColor(Theme.key_windowBackgroundWhiteBlueIcon, resourcesProvider);
+            if (color == accentColor) {
+                return;
+            }
+            accentColor = color;
+            selectorAccentPaint.setColor(ColorUtils.setAlphaComponent(accentColor, 30));
+            premiumStarColorFilter = new PorterDuffColorFilter(accentColor, PorterDuff.Mode.SRC_IN);
+            if (bigReactionAnimatedEmoji != null) {
+                bigReactionAnimatedEmoji.setColorFilter(premiumStarColorFilter);
+            }
+            if (emojiGridView != null) {
+                emojiGridView.invalidate();
+            }
+            if (emojiSearchGridView != null) {
+                emojiSearchGridView.invalidate();
+            }
+            invalidate();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
 
     private Drawable getPremiumStar() {
         if (premiumStar == null) {
@@ -1358,9 +1394,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             Rect bounds = scrimDrawable.getBounds();
             float scale = scrimDrawableParent == null ? 1f : scrimDrawableParent.getScaleY();
             int wasAlpha = 255;
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT) {
-                wasAlpha = scrimDrawable.getAlpha();
-            }
+            wasAlpha = scrimDrawable.getAlpha();
             int h = (scrimDrawableParent == null ? bounds.height() : scrimDrawableParent.getHeight());
             canvas.save();
             canvas.translate(0, -getTranslationY());
@@ -2545,7 +2579,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                     textView.setText(LocaleController.getString(R.string.ReactionsLongtapHint));
                 }
                 textView.setGravity(Gravity.CENTER);
-                textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
+                ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
                 view = textView;
             } else if (viewType == VIEW_TYPE_SEARCH) {
                 view = new FixedHeightEmptyCell(getContext(), 52);
@@ -2704,7 +2738,12 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                     Drawable drawable = emojiGridView.animatedEmojiDrawables.get(imageView.span.getDocumentId());
 
                     if (drawable == null) {
-                        drawable = AnimatedEmojiDrawable.make(currentAccount, getCacheType(), imageView.span.getDocumentId());
+                        int cacheType = getCacheType();
+                        if (cacheType == AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW && currentReaction.sticker) {
+                            cacheType = AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW_LARGE_50;
+                        }
+
+                        drawable = AnimatedEmojiDrawable.make(currentAccount, cacheType, imageView.span.getDocumentId());
                         emojiGridView.animatedEmojiDrawables.put(imageView.span.getDocumentId(), (AnimatedEmojiDrawable) drawable);
                     }
                     imageView.setDrawable(drawable);
@@ -2948,11 +2987,11 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
 
             lockView = new RLottieImageView(context);
             lockView.setAnimation(R.raw.unlock_icon, 20, 20);
-            lockView.setColorFilter(Theme.getColor(Theme.key_chat_emojiPanelStickerSetName, resourcesProvider));
+            ThemeBind.colorFilter(lockView, Theme.key_chat_emojiPanelStickerSetName, resourcesProvider, PorterDuff.Mode.SRC_ATOP);
             layoutView.addView(lockView, LayoutHelper.createLinear(20, 20));
 
             textView = new TextView(context);
-            textView.setTextColor(Theme.getColor(Theme.key_chat_emojiPanelStickerSetName, resourcesProvider));
+            ThemeBind.textColor(textView, Theme.key_chat_emojiPanelStickerSetName, resourcesProvider);
             textView.setTypeface(AndroidUtilities.bold());
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             textView.setEllipsize(TextUtils.TruncateAt.END);
@@ -2964,7 +3003,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             closeIcon = new ImageView(context);
             closeIcon.setImageResource(R.drawable.msg_close);
             closeIcon.setScaleType(ImageView.ScaleType.CENTER);
-            closeIcon.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_emojiPanelStickerSetNameIcon, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.colorFilter(closeIcon, Theme.key_chat_emojiPanelStickerSetNameIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             addView(closeIcon, LayoutHelper.createFrame(24, 24, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
         }
 
@@ -3050,11 +3089,11 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             addButtonTextView.setAnimationProperties(.3f, 0, 250, CubicBezierInterpolator.EASE_OUT_QUINT);
             addButtonTextView.setTextSize(AndroidUtilities.dp(14));
             addButtonTextView.setTypeface(AndroidUtilities.bold());
-            addButtonTextView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider));
+            ThemeBind.textColor(addButtonTextView, Theme.key_featuredStickers_buttonText, resourcesProvider);
             addButtonTextView.setGravity(Gravity.CENTER);
 
             addButtonView = new FrameLayout(getContext());
-            addButtonView.setBackground(Theme.AdaptiveRipple.filledRect(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), 8));
+            ThemeBind.selectorBackground(addButtonView, Theme.AdaptiveRipple.filledRect(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), 8), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.adaptiveRipple(Theme.key_featuredStickers_addButton), resourcesProvider);
             addButtonView.addView(addButtonTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
             addView(addButtonView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
@@ -3094,6 +3133,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                     LocaleController.getString(R.string.Added) :
                     LocaleController.formatString("AddStickersCount", R.string.AddStickersCount, lastTitle);
             addButtonTextView.setText(text, animated);
+            addButtonView.setContentDescription(text);
             if (installFadeAway != null) {
                 installFadeAway.cancel();
                 installFadeAway = null;
@@ -3173,7 +3213,11 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
             textView.setTextColor(0xffffffff);// Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
             final int backgroundColor = useAccentForPlus ? Theme.blendOver(accentColor, Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhite), .4f)) : ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_chat_emojiPanelStickerSetName, resourcesProvider), 99);
-            textView.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(11), backgroundColor));
+            if (useAccentForPlus) {
+                textView.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(11), backgroundColor));
+            } else {
+                ThemeBind.fillBackground(textView, Theme.createRoundRectDrawable(AndroidUtilities.dp(11), backgroundColor), ThemeBind.alpha(Theme.key_chat_emojiPanelStickerSetName, 99), resourcesProvider);
+            }
             textView.setTypeface(AndroidUtilities.bold());
             textView.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(1.66f), AndroidUtilities.dp(4), AndroidUtilities.dp(2f));
             addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
@@ -3251,6 +3295,34 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         public ImageViewEmoji(Context context) {
             super(context);
             preloadEffectImageReceiver.ignoreNotifications = true;
+            setFocusable(true);
+        }
+
+        @Override
+        public void onInitializeAccessibilityNodeInfo(@NonNull AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            CharSequence desc = null;
+            if (empty) {
+                desc = LocaleController.getString(R.string.RemoveStatus);
+            } else if (reaction != null && reaction.emojicon != null) {
+                desc = reaction.emojicon;
+            } else {
+                TLRPC.Document doc = document;
+                if (doc == null && span != null) {
+                    doc = span.document;
+                    if (doc == null) {
+                        doc = AnimatedEmojiDrawable.findDocument(currentAccount, span.getDocumentId());
+                    }
+                }
+                if (doc != null) {
+                    desc = MessageObject.findAnimatedEmojiEmoticon(doc, null);
+                }
+            }
+            if (desc != null) {
+                info.setContentDescription(desc);
+            }
+            info.setSelected(selected);
+            info.setClickable(true);
         }
 
         /**
@@ -3806,7 +3878,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             ArrayList<ReactionsLayoutInBubble.VisibleReaction> stickers = null;
             ArrayList<ReactionsLayoutInBubble.VisibleReaction> tmp = new ArrayList<>(recentReactionsToSet);
             if (type == TYPE_STICKER_SET_EMOJI && tmp.size() > 8) {
-                tmp.removeAll(tmp.subList(8, tmp.size()));
+                tmp.subList(8, tmp.size()).clear();
             } else if (type == TYPE_EFFECTS) {
                 stickers = new ArrayList<>();
                 for (int i = 0; i < tmp.size(); ++i) {
@@ -4286,7 +4358,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             setDrawSelectorBehind(true);
             setClipToPadding(false);
             setSelectorRadius(AndroidUtilities.dp(4));
-            setSelectorDrawableColor(Theme.getColor(Theme.key_listSelector, resourcesProvider));
+            ThemeBind.listSelectorColor(this, Theme.key_listSelector, resourcesProvider);
         }
 
         SparseArray<ArrayList<ImageViewEmoji>> viewsGroupedByLines = new SparseArray<>();
@@ -4311,7 +4383,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             if (child instanceof ImageViewEmoji && (((ImageViewEmoji) child).empty || ((ImageViewEmoji) child).drawable instanceof AnimatedEmojiDrawable && ((AnimatedEmojiDrawable) ((ImageViewEmoji) child).drawable).canOverrideColor())) {
                 setSelectorDrawableColor(ColorUtils.setAlphaComponent(accentColor, 30));
             } else {
-                setSelectorDrawableColor(Theme.getColor(Theme.key_listSelector, resourcesProvider));
+                ThemeBind.listSelectorColor(this, Theme.key_listSelector, resourcesProvider);
             }
             return super.canHighlightChildAt(child, x, y);
         }
@@ -4928,13 +5000,13 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         isAttached = true;
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.featuredEmojiDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.stickersDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.recentEmojiStatusesUpdate);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.groupStickersDidLoad);
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.featuredEmojiDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.stickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.recentEmojiStatusesUpdate);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.groupStickersDidLoad);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
         if (type == TYPE_EMOJI_STATUS || type == TYPE_EMOJI_STATUS_TOP) {
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.starUserGiftsLoaded);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.starUserGiftsLoaded);
         }
 
         if (scrimDrawable != null) {
@@ -4953,7 +5025,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.groupStickersDidLoad);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         if (type == TYPE_EMOJI_STATUS || type == TYPE_EMOJI_STATUS_TOP) {
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.starUserGiftsLoaded);
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.starUserGiftsLoaded);
         }
 
         if (scrimDrawable != null) {
@@ -5081,20 +5153,10 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                 }
             });
 
-            if (isFirstOpen && type != TYPE_SET_REPLY_ICON && type != TYPE_EMOJI_STATUS_CHANNEL_TOP && type != TYPE_SET_REPLY_ICON_BOTTOM) {
-                isFirstOpen = false;
-                AnimatedEmojiDrawable.getDocumentFetcher(currentAccount).setUiDbCallback(() -> {
-                    HwEmojis.enableHw();
-                    AndroidUtilities.runOnUIThread(() -> showAnimator.start(), 0);
-                });
-                HwEmojis.prepare(null, true);
-            } else {
-                Runnable action = () -> {
-                    HwEmojis.enableHw();
-                    AndroidUtilities.runOnUIThread(() -> showAnimator.start(), 0);
-                };
-                HwEmojis.prepare(action, true);
-            }
+            HwEmojis.prepare(() -> {
+                HwEmojis.enableHw();
+                AndroidUtilities.runOnUIThread(() -> showAnimator.start(), 0);
+            }, true);
 
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 512);
             notificationsLocker.lock();
@@ -5117,7 +5179,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         }
     }
 
-    public class SearchBox extends FrameLayout {
+    public class SearchBox extends FrameLayout implements Theme.Colorable {
         private FrameLayout box;
         private ImageView search;
         private ImageView clear;
@@ -5136,18 +5198,11 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
 
             box = new FrameLayout(context);
             if (drawBackground) {
-                setBackgroundColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider));
+                ThemeBind.backgroundColor(this, Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider);
             }
-            box.setBackground(Theme.createRoundRectDrawable(dp(18), Theme.getColor(Theme.key_chat_emojiPanelBackground, resourcesProvider)));
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                box.setClipToOutline(true);
-                box.setOutlineProvider(new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), (int) dp(18));
-                    }
-                });
-            }
+            ThemeBind.fillBackground(box, Theme.createRoundRectDrawable(dp(18), Theme.getColor(Theme.key_chat_emojiPanelBackground, resourcesProvider)), ThemeBind.of(Theme.key_chat_emojiPanelBackground), resourcesProvider);
+            box.setClipToOutline(true);
+            box.setOutlineProvider(ViewOutlineProviderImpl.boundsWithPaddingRoundRect(0, dp(18)));
             addView(box, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.TOP | Gravity.FILL_HORIZONTAL, 8, 8 + 4, 8, 8));
 
             search = new ImageView(context);
@@ -5170,6 +5225,8 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                     showInputBoxGradient(false);
                 }
             });
+            search.setClickable(false);
+            search.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             box.addView(search, LayoutHelper.createFrame(36, 36, Gravity.LEFT | Gravity.TOP));
 
             inputBox = new FrameLayout(context) {
@@ -5254,10 +5311,10 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             input.setHint(LocaleController.getString(R.string.Search));
 
-            input.setHintTextColor(Theme.getColor(Theme.key_chat_emojiSearchIcon, resourcesProvider));
-            input.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            ThemeBind.hintTextColor(input, Theme.key_chat_emojiSearchIcon, resourcesProvider);
+            ThemeBind.textColor(input, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
             input.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-            input.setCursorColor(Theme.getColor(Theme.key_featuredStickers_addedIcon, resourcesProvider));
+            ThemeBind.cursorColor(input, Theme.key_featuredStickers_addedIcon, resourcesProvider);
             input.setCursorSize(dp(20));
             input.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
             input.setCursorWidth(1.5f);
@@ -5270,7 +5327,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             if (drawBackground) {
                 inputBoxGradient = new View(context);
                 Drawable gradientDrawable = context.getResources().getDrawable(R.drawable.gradient_right).mutate();
-                gradientDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_emojiPanelBackground, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+                ThemeBind.drawableColorFilter(this, gradientDrawable, Theme.key_chat_emojiPanelBackground, resourcesProvider, PorterDuff.Mode.MULTIPLY);
                 inputBoxGradient.setBackground(gradientDrawable);
                 inputBoxGradient.setAlpha(0f);
                 inputBox.addView(inputBoxGradient, LayoutHelper.createFrame(18, LayoutHelper.MATCH_PARENT, Gravity.LEFT));
@@ -5296,7 +5353,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                     return Theme.getColor(Theme.key_chat_emojiSearchIcon, resourcesProvider);
                 }
             });
-            clear.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_CIRCLE_20DP, AndroidUtilities.dp(15)));
+            ThemeBind.selectorBackground(clear, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_CIRCLE_20DP, AndroidUtilities.dp(15)), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
             clear.setAlpha(0f);
             clear.setOnClickListener(e -> {
                 input.setText("");
@@ -5435,6 +5492,9 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             if (!isInProgress() || input.length() == 0 && (categoriesListView == null || categoriesListView.getSelectedCategory() == null) || force) {
                 boolean backButton = input.length() > 0 || categoriesListView != null && categoriesListView.isCategoriesShown() && (categoriesListView.isScrolledIntoOccupiedWidth() || categoriesListView.getSelectedCategory() != null);
                 searchStateDrawable.setIconState(backButton ? SearchStateDrawable.State.STATE_BACK : SearchStateDrawable.State.STATE_SEARCH);
+                search.setClickable(backButton);
+                search.setContentDescription(backButton ? LocaleController.getString(R.string.AccDescrGoBack) : null);
+                search.setImportantForAccessibility(backButton ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             }
         }
 
@@ -5449,6 +5509,48 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                 return;
             }
             super.invalidate();
+        }
+
+        private boolean useCustomBackground;
+
+        public void setUseCustomBackground() {
+            useCustomBackground = true;
+            setBackground(null);
+            updateColors();
+            invalidate();
+        }
+
+        private void updateSearchColors() {
+            try {
+                if (searchStateDrawable != null) {
+                    searchStateDrawable.setColor(Theme.getColor(Theme.key_chat_emojiSearchIcon, resourcesProvider));
+                }
+                // input cursor color: bound with ThemeBind.cursorColor at creation
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        private Drawable customBoxBackground;
+        private int customBoxBackgroundColor;
+
+        @Override
+        public void updateColors() {
+            updateSearchColors();
+            if (useCustomBackground && box != null) {
+                final int color = Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider), 0.06f);
+                if (customBoxBackground == null || box.getBackground() != customBoxBackground) {
+                    box.setBackground(customBoxBackground = Theme.createRoundRectDrawable(dp(18), color));
+                } else if (color != customBoxBackgroundColor) {
+                    Theme.setDrawableColor(customBoxBackground, color);
+                    box.invalidate();
+                }
+                customBoxBackgroundColor = color;
+            }
+        }
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_actionBarDefaultSubmenuItem);
         }
     }
 
@@ -5497,13 +5599,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         }
         this.scaleX = .15f + .85f * containerx;
         this.scaleY = .075f + .925f * containery;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            contentView.invalidateOutline();
-        } else {
-            backgroundView.setVisibility(GONE);
-            contentView.setAlpha(containeralphat);
-            contentView.invalidate();
-        }
+        contentView.invalidateOutline();
         if (bubble2View != null) {
             bubble2View.setAlpha(containeralphat);
         }
@@ -5600,9 +5696,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
 
     public void setDrawBackground(boolean drawBackground) {
         this.drawBackground = drawBackground;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            contentView.setClipToOutline(drawBackground);
-        }
+        contentView.setClipToOutline(drawBackground);
         if (!drawBackground) {
             backgroundView.setVisibility(GONE);
         } else {
@@ -5737,7 +5831,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         }
         bigReactionImageReceiver.setParentView(view);
         if (selectedReactionView != null) {
-            if (pressedProgress != 1f && !cancelPressed) {
+            if (pressedProgress != 1f && !cancelPressed && isLongPressEnabled) {
                 pressedProgress += 16f / 1500f;
                 if (pressedProgress >= 1f) {
                     pressedProgress = 1f;
@@ -6018,16 +6112,14 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                 params.dimAmount = 0;
                 params.flags &= ~WindowManager.LayoutParams.FLAG_DIM_BEHIND;
                 params.flags |= WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
-                if (Build.VERSION.SDK_INT >= 21) {
-                    params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
-                            WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
-                            WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
-                    contentView.setOnApplyWindowInsetsListener((v, insets) -> {
-                        lastInsets = insets;
-                        v.requestLayout();
-                        return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : insets.consumeSystemWindowInsets();
-                    });
-                }
+                params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
+                        WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
+                        WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
+                contentView.setOnApplyWindowInsetsListener((v, insets) -> {
+                    lastInsets = insets;
+                    v.requestLayout();
+                    return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : insets.consumeSystemWindowInsets();
+                });
                 params.flags |= WindowManager.LayoutParams.FLAG_FULLSCREEN;
                 contentView.setFitsSystemWindows(true);
                 contentView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_FULLSCREEN);

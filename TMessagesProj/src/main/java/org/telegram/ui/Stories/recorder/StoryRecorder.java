@@ -19,9 +19,13 @@ package org.telegram.ui.Stories.recorder;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
+import static org.telegram.messenger.AndroidUtilities.ilerp;
+import static org.telegram.messenger.AndroidUtilities.lerp;
 import static org.telegram.messenger.AndroidUtilities.touchSlop;
 import static org.telegram.messenger.LocaleController.formatPluralString;
 import static org.telegram.messenger.LocaleController.getString;
+import static org.telegram.messenger.MessagesController.findUpdates;
+import static org.telegram.messenger.Utilities.clamp01;
 
 import android.Manifest;
 import android.animation.Animator;
@@ -44,7 +48,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
-import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -83,17 +86,19 @@ import android.view.ScaleGestureDetector;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
-import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.window.OnBackInvokedDispatcher;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
+import androidx.core.graphics.Insets;
+import androidx.core.math.MathUtils;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.dynamicanimation.animation.DynamicAnimation;
 import androidx.dynamicanimation.animation.SpringAnimation;
@@ -123,17 +128,26 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.messenger.camera.CameraController;
+import org.telegram.messenger.camera.CameraView;
+import org.telegram.messenger.utils.ViewOutlineProviderImpl;
+import org.telegram.messenger.utils.WindowVisibilityManager;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_update;
+import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tgnet.tl.TL_update;
 import org.telegram.ui.AccountFrozenAlert;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.AvatarSpan;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.ShareDialogCell;
+import org.telegram.ui.Components.ForegroundColorSpanThemable;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.BlurringShader;
@@ -151,6 +165,7 @@ import org.telegram.ui.Components.Paint.Views.EntityView;
 import org.telegram.ui.Components.Paint.Views.MessageEntityView;
 import org.telegram.ui.Components.Paint.Views.PhotoView;
 import org.telegram.ui.Components.Paint.Views.RoundView;
+import org.telegram.ui.Components.PermissionRequest;
 import org.telegram.ui.Components.PhotoFilterBlurControl;
 import org.telegram.ui.Components.PhotoFilterCurvesControl;
 import org.telegram.ui.Components.PhotoFilterView;
@@ -158,6 +173,7 @@ import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
 import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RLottieImageView;
+import org.telegram.ui.Components.RectOld;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.TextStyleSpan;
 import org.telegram.ui.Components.ThanosEffect;
@@ -170,6 +186,7 @@ import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.ui.Stories.DialogStoriesCell;
+import org.telegram.ui.Stories.LivePlayer;
 import org.telegram.ui.Stories.PeerStoriesView;
 import org.telegram.ui.Stories.StoriesController;
 import org.telegram.ui.Stories.StoryViewer;
@@ -177,11 +194,9 @@ import org.telegram.ui.Stories.StoryWaveEffectView;
 import org.telegram.ui.WrappedResourceProvider;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 
 import top.qwq2333.nullgram.utils.PermissionUtils;
@@ -227,6 +242,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         instance = null;
     }
 
+    private final WindowVisibilityManager.Controller activityVisibilityController;
+
     public static boolean isVisible() {
         return instance != null && instance.isShown;
     }
@@ -234,23 +251,22 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         this.activity = activity;
         this.currentAccount = currentAccount;
 
+        activityVisibilityController = LaunchActivity.obtainActivityVisibilityController();
+
         windowLayoutParams = new WindowManager.LayoutParams();
         windowLayoutParams.height = WindowManager.LayoutParams.MATCH_PARENT;
         windowLayoutParams.width = WindowManager.LayoutParams.MATCH_PARENT;
         windowLayoutParams.format = PixelFormat.TRANSLUCENT;
         windowLayoutParams.gravity = Gravity.TOP | Gravity.LEFT;
         windowLayoutParams.type = WindowManager.LayoutParams.LAST_APPLICATION_WINDOW;
-        if (Build.VERSION.SDK_INT >= 28) {
-            windowLayoutParams.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        }
+
+        AndroidUtilities.applyEdgeToEdgeLayoutParams(windowLayoutParams);
         windowLayoutParams.flags = (
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
             WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
             WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
         );
-        if (Build.VERSION.SDK_INT >= 21) {
-            windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
-        }
+        windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
         windowLayoutParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
 
         windowManager = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
@@ -513,12 +529,13 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
             AndroidUtilities.setPreferredMaxRefreshRate(windowManager, windowView, windowLayoutParams);
             windowManager.addView(windowView, windowLayoutParams);
+            setupBackDispatcher();
         }
 
         outputEntry = entry;
         outputEntry.botId = botId;
         outputEntry.botLang = lang_code;
-        isVideo = outputEntry != null && outputEntry.isVideo;
+        mode = outputEntry != null && outputEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
         videoTextureHolder.active = false;
 
         if (sourceView != null) {
@@ -579,6 +596,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
             AndroidUtilities.setPreferredMaxRefreshRate(windowManager, windowView, windowLayoutParams);
             windowManager.addView(windowView, windowLayoutParams);
+            setupBackDispatcher();
         }
 
         collageLayoutView.setCameraThumb(getCameraThumb());
@@ -641,10 +659,11 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
             AndroidUtilities.setPreferredMaxRefreshRate(windowManager, windowView, windowLayoutParams);
             windowManager.addView(windowView, windowLayoutParams);
+            setupBackDispatcher();
         }
 
         outputEntry = entry;
-        isVideo = outputEntry != null && outputEntry.isVideo;
+        mode = outputEntry != null && outputEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
         videoTextureHolder.active = false;
 
         if (sourceView != null) {
@@ -705,11 +724,12 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
             AndroidUtilities.setPreferredMaxRefreshRate(windowManager, windowView, windowLayoutParams);
             windowManager.addView(windowView, windowLayoutParams);
+            setupBackDispatcher();
         }
 
         outputEntry = entry;
         StoryPrivacySelector.applySaved(currentAccount, outputEntry);
-        isVideo = outputEntry != null && outputEntry.isVideo;
+        mode = outputEntry != null && outputEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
         videoTextureHolder.active = false;
 
         if (sourceView != null) {
@@ -770,12 +790,13 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
             AndroidUtilities.setPreferredMaxRefreshRate(windowManager, windowView, windowLayoutParams);
             windowManager.addView(windowView, windowLayoutParams);
+            setupBackDispatcher();
         }
 
         outputEntry = entry;
         StoryPrivacySelector.applySaved(currentAccount, outputEntry);
-        isVideo = outputEntry != null && outputEntry.isVideo;
-        videoTextureHolder.active = outputEntry != null && outputEntry.isRepostMessage && isVideo;
+        mode = outputEntry != null && outputEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
+        videoTextureHolder.active = outputEntry != null && outputEntry.isRepostMessage && (mode == MODE_VIDEO);
 
         if (botId == 0) {
             StoriesController.StoryLimit storyLimit = MessagesController.getInstance(currentAccount).getStoriesController().checkStoryLimit();
@@ -822,6 +843,16 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         botId = 0;
         botLang = "";
         botEdit = null;
+    }
+
+    private void setupBackDispatcher() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        final OnBackInvokedDispatcher dispatcher = windowView.findOnBackInvokedDispatcher();
+        if (dispatcher == null) return;
+        dispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            this::onBackPressed
+        );
     }
 
     private boolean fastClose;
@@ -1070,7 +1101,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (openType != 1) return;
         fullRectF.set(previewContainer.getLeft(), previewContainer.getTop(), previewContainer.getMeasuredWidth(), previewContainer.getMeasuredHeight());
         fullRectF.offset(containerView.getX(), containerView.getY());
-        AndroidUtilities.lerp(fromRect, fullRectF, openProgress, rectF);
+        lerp(fromRect, fullRectF, openProgress, rectF);
         previewContainer.setAlpha(openProgress);
         previewContainer.setTranslationX(rectF.left - previewContainer.getLeft() - containerView.getX());
         previewContainer.setTranslationY(rectF.top - previewContainer.getTop() - containerView.getY());
@@ -1121,12 +1152,12 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 canvas.drawColor(ColorUtils.setAlphaComponent(Color.BLACK, (int) (255 * openProgress * (1f - dismiss))));
             }
             boolean restore = false;
-            final float r = AndroidUtilities.lerp(fromRounding, 0, openProgress);
+            final float r = lerp(fromRounding, 0, openProgress);
             if (openProgress != 1) {
                 if (openType == 0) {
                     fullRectF.set(0, 0, getWidth(), getHeight());
                     fullRectF.offset(containerView.getTranslationX(), containerView.getTranslationY());
-                    AndroidUtilities.lerp(fromRect, fullRectF, openProgress, rectF);
+                    lerp(fromRect, fullRectF, openProgress, rectF);
 
                     canvas.save();
                     clipPath.rewind();
@@ -1230,7 +1261,6 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                     animateGalleryListView(!takingVideo && galleryListView.getTranslationY() < galleryListView.getPadding());
                 }
                 galleryClosing = false;
-                modeSwitcherView.stopScroll(0);
                 scrollingY = false;
                 scrollingX = false;
             }
@@ -1374,9 +1404,6 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                         scrollingX = true;
                     }
                 }
-                if (scrollingX) {
-                    modeSwitcherView.scrollX(distanceX);
-                }
                 return true;
             }
 
@@ -1401,7 +1428,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                             animateContainerBack();
                         }
                         r = true;
-                    } else if (galleryListView != null && !galleryClosing) {
+                    } else if (galleryListView != null && !galleryClosing && mode != MODE_LIVE) {
                         if (Math.abs(velocityY) > 200 && (!galleryListView.listView.canScrollVertically(-1) || !wasGalleryOpen)) {
                             animateGalleryListView(!takingVideo && velocityY < 0);
                             r = true;
@@ -1410,9 +1437,6 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                             r = true;
                         }
                     }
-                }
-                if (scrollingX) {
-                    r = modeSwitcherView.stopScroll(velocityX) || r;
                 }
                 galleryClosing = false;
                 scrollingY = false;
@@ -1434,7 +1458,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (cameraView == null || awaitingPlayer || takingPhoto || !cameraView.isInited() || currentPage != PAGE_CAMERA) {
+                if (cameraView == null || awaitingPlayer || takingPhoto || !cameraView.isInited() || currentPage != PAGE_CAMERA || mode == MODE_LIVE) {
                     return false;
                 }
                 cameraView.switchCamera();
@@ -1466,11 +1490,6 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            if (Build.VERSION.SDK_INT < 21) {
-                insetTop = AndroidUtilities.statusBarHeight;
-                insetBottom = AndroidUtilities.navigationBarHeight;
-            }
-
             final int W = MeasureSpec.getSize(widthMeasureSpec);
             final int H = MeasureSpec.getSize(heightMeasureSpec);
             final int w = W - insetLeft - insetRight;
@@ -1594,15 +1613,16 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             if (ignoreLayout) {
                 return;
             }
-            final int W = right - left;
-            final int H = bottom - top;
+            final int W = getMeasuredWidth();
+            final int H = getMeasuredHeight();
 
             final int statusbar = insetTop;
             final int underControls = navbarContainer.getMeasuredHeight();
 
             final int T = underStatusBar ? 0 : statusbar;
-            int l = insetLeft + (W - insetRight - previewW) / 2,
-                r = insetLeft + (W - insetRight + previewW) / 2, t, b;
+            int l = MathUtils.clamp((W - previewW) / 2, insetLeft, W - insetRight - previewW);
+            final int r = l + previewW;
+            int t, b;
             if (underStatusBar) {
                 t = T;
                 b = T + previewH + underControls;
@@ -1776,9 +1796,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         @Override
         protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
             final int t = underStatusBar ? insetTop : 0;
-
-            final int w = right - left;
-            final int h = bottom - top;
+            final int w = getMeasuredWidth();
+            final int h = getMeasuredHeight();
 
             previewContainer.layout(0, 0, previewW, previewH);
             previewContainer.setPivotX(previewW * .5f);
@@ -1810,7 +1829,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 }
             }
 
-            setPivotX((right - left) / 2f);
+            setPivotX(w / 2f);
             setPivotY(-h * .2f);
         }
 
@@ -1896,6 +1915,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     private FrameLayout navbarContainer;
 
     private FlashViews.ImageViewInvertable backButton;
+    private SelectPeerView livePeerView;
     private SimpleTextView titleTextView;
     private StoryPrivacyBottomSheet privacySheet;
     private BlurringShader.BlurManager blurManager;
@@ -1906,6 +1926,9 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     private long botId;
     private String botLang;
     private TLRPC.InputMedia botEdit;
+
+    private TLRPC.InputPeer livePeer;
+    private StoryPrivacyBottomSheet.StoryPrivacy livePrivacy = new StoryPrivacyBottomSheet.StoryPrivacy();
 
     private CollageLayout lastCollageLayout;
 
@@ -1927,7 +1950,10 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     private GalleryListView galleryListView;
     private DraftSavedHint draftSavedHint;
     private RecordControl recordControl;
-    private PhotoVideoSwitcherView modeSwitcherView;
+    private ButtonWithCounterView startLiveButton;
+    private StoryModeTabs modeSwitcherView;
+    private FlashViews.ImageViewInvertable rotateButton;
+    private FlashViews.ImageViewInvertable liveSettingsButton;
     private HintTextView hintTextView;
     private HintTextView collageHintTextView;
     private ZoomControlView zoomControlView;
@@ -1990,7 +2016,11 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     private boolean videoError;
 
-    private boolean isVideo = false;
+    public static final int MODE_LIVE = -1;
+    public static final int MODE_PHOTO = 0;
+    public static final int MODE_VIDEO = 1;
+
+    private int mode = MODE_PHOTO;
     private boolean takingPhoto = false;
     private boolean takingVideo = false;
     private boolean stoppingTakingVideo = false;
@@ -2010,29 +2040,18 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         Context context = getContext();
 
         windowView = new WindowView(context);
-        if (Build.VERSION.SDK_INT >= 21) {
-            windowView.setFitsSystemWindows(true);
-            windowView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-                @NonNull
-                @Override
-                public WindowInsets onApplyWindowInsets(@NonNull View v, @NonNull WindowInsets insets) {
-                    final WindowInsetsCompat insetsCompat = WindowInsetsCompat.toWindowInsetsCompat(insets, v);
-                    final androidx.core.graphics.Insets i = insetsCompat.getInsets(WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.systemBars());
-                    insetTop    = Math.max(i.top, insets.getStableInsetTop());
-                    insetBottom = Math.max(i.bottom, insets.getStableInsetBottom());
-                    insetLeft   = Math.max(i.left, insets.getStableInsetLeft());
-                    insetRight  = Math.max(i.right, insets.getStableInsetRight());
-                    insetTop = Math.max(insetTop, AndroidUtilities.statusBarHeight);
-                    windowView.requestLayout();
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        return WindowInsets.CONSUMED;
-                    } else {
-                        return insets.consumeSystemWindowInsets();
-                    }
-                }
-            });
-        }
+        ViewCompat.setOnApplyWindowInsetsListener(windowView, (v, insetsCompat) -> {
+            Insets i = AndroidUtilities.getDefaultWindowInsets(insetsCompat, false);
+            insetLeft = i.left;
+            insetTop = i.top;
+            insetRight = i.right;
+            insetBottom = i.bottom;
+            windowView.requestLayout();
+            return WindowInsetsCompat.CONSUMED;
+        });
+
         windowView.setFocusable(true);
+        windowView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 
         flashViews = new FlashViews(context, windowManager, windowView, windowLayoutParams);
         flashViews.add(new FlashViews.Invertable() {
@@ -2190,15 +2209,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 //        previewContainer.addView(cameraViewThumb, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         previewContainer.setBackgroundColor(openType == 1 || openType == 0 ? 0 : 0xff1f1f1f);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            previewContainer.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    outline.setRoundRect(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight(), dp(12));
-                }
-            });
-            previewContainer.setClipToOutline(true);
-        }
+        previewContainer.setOutlineProvider(ViewOutlineProviderImpl.boundsWithPaddingRoundRect(0, dp(12)));
+        previewContainer.setClipToOutline(true);
         photoFilterEnhanceView = new PhotoFilterView.EnhanceView(context, this::createFilterPhotoView);
         previewView = new PreviewView(context, blurManager, videoTextureHolder) {
             @Override
@@ -2358,7 +2370,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 for (int i = 0; i < paintView.entitiesView.getChildCount(); ++i) {
                     View view = paintView.entitiesView.getChildAt(i);
                     if (view instanceof EntityView) {
-                        org.telegram.ui.Components.Rect rect = ((EntityView) view).getSelectionBounds();
+                        RectOld rect = ((EntityView) view).getSelectionBounds();
                         AndroidUtilities.rectTmp.set(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
                         if (AndroidUtilities.rectTmp.contains(x, y)) {
                             return true;
@@ -2388,8 +2400,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 if (visibleBulletin != null && visibleBulletin.tag == 2) {
                     return false;
                 }
-                final int symbols = MessagesController.getInstance(currentAccount).storyCaptionLengthLimitPremium;
-                final int times = Math.round((float) symbols / MessagesController.getInstance(currentAccount).storyCaptionLengthLimitDefault);
+                final int symbols = MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitPremium.get();
+                final int times = Math.round((float) symbols / MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitDefault.get());
                 SpannableStringBuilder text = AndroidUtilities.replaceTags(formatPluralString("CaptionPremiumSubtitle", times, "" + symbols));
                 int startIndex = text.toString().indexOf("__");
                 if (startIndex >= 0) {
@@ -2397,7 +2409,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                     int endIndex = text.toString().indexOf("__");
                     if (endIndex >= 0) {
                         text.replace(endIndex, endIndex + 2, "");
-                        text.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider)), startIndex, endIndex, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        text.setSpan(new ForegroundColorSpanThemable(Theme.key_chat_messageLinkIn, resourcesProvider), startIndex, endIndex, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         text.setSpan(new ClickableSpan() {
                             @Override
                             public void updateDrawState(@NonNull TextPaint ds) {
@@ -2425,6 +2437,9 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
             @Override
             public boolean canRecord() {
+                if (!CameraView.isCameraAllowed()) {
+                    return false;
+                }
                 return requestAudioPermission();
             }
 
@@ -2674,6 +2689,15 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         actionBarContainer.addView(backButton, LayoutHelper.createFrame(56, 56, Gravity.TOP | Gravity.LEFT));
         flashViews.add(backButton);
 
+        livePeerView = new SelectPeerView(context, currentAccount);
+        livePeerView.setShowing(false, false);
+        livePeerView.setOnClickListener(v -> {
+            new StoryPrivacyBottomSheet.ChoosePeerSheet(context, currentAccount, true, livePeer, peer -> {
+                livePeerView.set(livePeer = peer);
+            }, resourcesProvider).show();
+        });
+        actionBarContainer.addView(livePeerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 56, Gravity.TOP | Gravity.LEFT, 50, 0, 50, 0));
+
         titleTextView = new SimpleTextView(context);
         titleTextView.setTextSize(20);
         titleTextView.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
@@ -2809,12 +2833,14 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         actionBarContainer.addView(flashButton, LayoutHelper.createFrame(56, 56, Gravity.TOP | Gravity.RIGHT));
 
         dualButton = new ToggleButton(context, R.drawable.media_dual_camera2_shadow, R.drawable.media_dual_camera2);
+        dualButton.setContentDescription(getString(R.string.AccDescrDualCameraOn));
         dualButton.setOnClickListener(v -> {
             if (cameraView == null || currentPage != PAGE_CAMERA) {
                 return;
             }
             cameraView.toggleDual();
             dualButton.setValue(cameraView.isDual());
+            dualButton.setContentDescription(getString(cameraView.isDual() ? R.string.AccDescrDualCameraOn : R.string.AccDescrDualCameraOff));
 
             dualHint.hide();
             MessagesController.getGlobalMainSettings().edit().putInt("storydualhint", 2).apply();
@@ -2830,6 +2856,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         actionBarContainer.addView(dualButton, LayoutHelper.createFrame(56, 56, Gravity.TOP | Gravity.RIGHT));
 
         collageButton = new CollageLayoutButton(context);
+        collageButton.setContentDescription(getString(R.string.AccDescrCollage));
         collageButton.setBackground(Theme.createSelectorDrawable(0x20ffffff));
         if (lastCollageLayout == null) {
             lastCollageLayout = CollageLayout.getLayouts().get(6);
@@ -2864,6 +2891,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         actionBarContainer.addView(collageButton, LayoutHelper.createFrame(56, 56, Gravity.TOP | Gravity.RIGHT));
 
         collageRemoveButton = new ToggleButton2(context);
+        collageRemoveButton.setContentDescription(getString(R.string.AccDescrCollageClose));
         collageRemoveButton.setBackground(Theme.createSelectorDrawable(0x20ffffff));
         collageRemoveButton.setIcon(new CollageLayoutButton.CollageLayoutDrawable(new CollageLayout("../../.."), true), false);
         collageRemoveButton.setVisibility(View.GONE);
@@ -2933,16 +2961,25 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         actionBarContainer.addView(videoTimerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 45, Gravity.TOP | Gravity.FILL_HORIZONTAL, 56, 0, 56, 0));
         flashViews.add(videoTimerView);
 
-        if (Build.VERSION.SDK_INT >= 21) {
-            MediaController.loadGalleryPhotosAlbums(0);
-        }
+        MediaController.loadGalleryPhotosAlbums(0);
 
         recordControl = new RecordControl(context);
         recordControl.setDelegate(recordControlDelegate);
-        recordControl.startAsVideo(isVideo);
+        recordControl.startAsVideo(mode == MODE_VIDEO);
         controlContainer.addView(recordControl, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 100, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
         flashViews.add(recordControl);
         recordControl.setCollageProgress(collageLayoutView.hasLayout() ? collageLayoutView.getFilledProgress() : 0.0f, true);
+
+        startLiveButton = new ButtonWithCounterView(context, resourcesProvider);
+        startLiveButton.setRoundRadius(24);
+        startLiveButton.setColor(0xFFDA435C);
+        startLiveButton.setText(getString(R.string.LiveStoryStart), false);
+        startLiveButton.setAlpha(0f);
+        startLiveButton.setScaleX(0.8f);
+        startLiveButton.setScaleY(0.8f);
+        startLiveButton.setVisibility(View.GONE);
+        controlContainer.addView(startLiveButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, 20, 20, 20, 20));
+        startLiveButton.setOnClickListener(v -> startLive());
 
         cameraHint = new HintView2(activity, HintView2.DIRECTION_BOTTOM)
                 .setMultilineText(true)
@@ -2978,27 +3015,96 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         });
         controlContainer.addView(qrLinkView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 80, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, 0, 0, 0, 90));
 
-        modeSwitcherView = new PhotoVideoSwitcherView(context) {
+        modeSwitcherView = new StoryModeTabs(context) {
             @Override
             protected boolean allowTouch() {
                 return !inCheck();
             }
         };
-        modeSwitcherView.setOnSwitchModeListener(newIsVideo -> {
+        modeSwitcherView.setOnSwitchModeListener(newMode -> {
             if (takingPhoto || takingVideo) {
                 return;
             }
 
-            isVideo = newIsVideo;
-            showVideoTimer(isVideo && !collageListView.isVisible(), true);
-            modeSwitcherView.switchMode(isVideo);
-            recordControl.startAsVideo(isVideo);
+            mode = newMode;
+            livePeerView.setShowing(mode == MODE_LIVE, true);
+            showVideoTimer(mode == MODE_VIDEO && !collageListView.isVisible(), true);
+            modeSwitcherView.switchMode(newMode);
+            recordControl.startAsVideo(newMode == MODE_VIDEO);
+
+            if (newMode == MODE_LIVE) {
+                if (cameraView != null && cameraView.isDual()) {
+                    cameraView.toggleDual();
+                }
+                if (dualHint != null) {
+                    dualHint.hide();
+                }
+                if (savedDualHint != null) {
+                    savedDualHint.hide();
+                }
+                if (cameraHint != null) {
+                    cameraHint.hide();
+                }
+                collageLayoutView.setLayout(null, true);
+                collageLayoutView.clear(true);
+                collageListView.setSelected(null);
+                if (cameraView != null) {
+                    cameraView.recordHevc = !collageLayoutView.hasLayout();
+                }
+            }
+            collageListView.setVisible(false, true);
+            updateActionBarButtons(true);
         });
         modeSwitcherView.setOnSwitchingModeListener(t -> {
             recordControl.startAsVideoT(t);
+            recordControl.setVisibility(t <= -1 ? View.GONE : View.VISIBLE);
+            recordControl.setAlpha(clamp01(1f + t));
+
+            startLiveButton.setVisibility(t < 0 ? View.VISIBLE : View.GONE);
+            startLiveButton.setAlpha(ilerp(t, 0, -1));
+            startLiveButton.setScaleX(lerp(0.8f, 1.0f, ilerp(t, 0, -1)));
+            startLiveButton.setScaleY(lerp(0.8f, 1.0f, ilerp(t, 0, -1)));
+            startLiveButton.setTranslationY(lerp(dp(12), 0, ilerp(t, 0, -1)));
+            if (t < 0) {
+                animateGalleryListView(false);
+            }
         });
-        navbarContainer.addView(modeSwitcherView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
+        navbarContainer.addView(modeSwitcherView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP | Gravity.FILL_HORIZONTAL));
         flashViews.add(modeSwitcherView);
+
+        rotateButton = new FlashViews.ImageViewInvertable(context);
+        rotateButton.setContentDescription(getString(R.string.AccDescrSwitchCamera));
+        rotateButton.setImageResource(R.drawable.stream_flip);
+        rotateButton.setScaleType(ImageView.ScaleType.CENTER);
+        rotateButton.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.MULTIPLY));
+        rotateButton.setBackground(Theme.createSelectorDrawable(0x20ffffff));
+        navbarContainer.addView(rotateButton, LayoutHelper.createFrame(24, 24, Gravity.LEFT | Gravity.CENTER_VERTICAL, 20, 0, 20, 4));
+        flashViews.add(rotateButton);
+        rotateButton.setOnClickListener(v -> {
+            if (cameraView == null || awaitingPlayer || takingPhoto || !cameraView.isInited() || currentPage != PAGE_CAMERA) {
+                return;
+            }
+            cameraView.switchCamera();
+            recordControl.rotateFlip(180);
+            saveCameraFace(cameraView.isFrontface());
+            if (useDisplayFlashlight()) {
+                flashViews.flashIn(null);
+            } else {
+                flashViews.flashOut();
+            }
+        });
+
+        liveSettingsButton = new FlashViews.ImageViewInvertable(context);
+        liveSettingsButton.setContentDescription(getString(R.string.LiveStorySettings));
+        liveSettingsButton.setImageResource(R.drawable.stream_settings);
+        liveSettingsButton.setScaleType(ImageView.ScaleType.CENTER);
+        liveSettingsButton.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.MULTIPLY));
+        liveSettingsButton.setBackground(Theme.createSelectorDrawable(0x20ffffff));
+        navbarContainer.addView(liveSettingsButton, LayoutHelper.createFrame(24, 24, Gravity.RIGHT | Gravity.CENTER_VERTICAL, 20, 0, 20, 4));
+        flashViews.add(liveSettingsButton);
+        liveSettingsButton.setOnClickListener(v -> {
+            startLive();
+        });
 
         hintTextView = new HintTextView(context);
         navbarContainer.addView(hintTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 32, Gravity.CENTER, 8, 0, 8, 8));
@@ -3010,7 +3116,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         navbarContainer.addView(collageHintTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 32, Gravity.CENTER, 8, 0, 8, 8));
         flashViews.add(collageHintTextView);
 
-        coverButton = new ButtonWithCounterView(context, resourcesProvider);
+        coverButton = new ButtonWithCounterView(context, resourcesProvider).setRound();
         coverButton.setVisibility(View.GONE);
         coverButton.setAlpha(0f);
         coverButton.setText(LocaleController.getString(R.string.StoryCoverSave), false);
@@ -3081,7 +3187,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         previewHighlight = new PreviewHighlightView(context, currentAccount, resourcesProvider);
         previewContainer.addView(previewHighlight, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
-        updateActionBarButtonsOffsets();
+        updateActionBarButtons(false);
     }
 
     private void processDone() {
@@ -3169,7 +3275,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                             }
                         }
                     })
-                    .whenSelectedRules((privacy, allowScreenshots, keepInProfile, sendAs, whenDone) -> {
+                    .whenSelectedRules((privacy, allowComments, allowScreenshots, keepInProfile, isRtmpStream, sendAs, pricePerComment, whenDone, cancelled) -> {
                         if (outputEntry == null) {
                             return;
                         }
@@ -3224,6 +3330,136 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             });
             privacySheet.show();
         }
+    }
+
+
+    private void startLive() {
+        if (privacySheet != null) {
+            privacySheet.dismiss();
+            privacySheet = null;
+        }
+        privacySheet = new StoryPrivacyBottomSheet(activity, 86400, resourcesProvider)
+            .setLive(true)
+            .setValue(livePrivacy)
+            .setPeer(getLivePeer())
+            .setCanChangePeer(canChangePeer)
+            .whenDismiss(privacy -> {
+                livePrivacy = privacy;
+            })
+            .allowCover(false)
+            .setCount(1)
+            .isEdit(false)
+            .whenSelectedPeer(peer -> {
+                livePeerView.set(livePeer = peer);
+            })
+            .whenSelectedRules((privacy, allowComments, allowScreenshots, keepInProfile, isRtmpStream, sendAs, pricePerComment, whenDone, cancelled) -> {
+                PermissionRequest.ensureAllPermissions(R.raw.permission_request_camera, R.string.PermissionNoCameraMicVideo, isRtmpStream ? new String[] {} : new String[] { Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO }, granted -> {
+                    if (!granted) {
+                        if (cancelled != null) {
+                            cancelled.run();
+                        }
+                        return;
+                    }
+
+                    final boolean isFrontface = cameraView == null || cameraView.isFrontface();
+                    final TL_stories.TL_startLive req2 = new TL_stories.TL_startLive();
+                    req2.noforwards = !allowScreenshots;
+                    req2.peer = sendAs == null ? new TLRPC.TL_inputPeerSelf() : sendAs;
+                    final long dialogId = sendAs == null || sendAs instanceof TLRPC.TL_inputPeerSelf ? UserConfig.getInstance(currentAccount).getClientUserId() : DialogObject.getPeerDialogId(sendAs);
+                    req2.privacy_rules.addAll(privacy.rules);
+                    req2.random_id = Utilities.random.nextLong();
+                    req2.rtmp_stream = isRtmpStream;
+                    req2.messages_enabled = allowComments;
+                    req2.send_paid_messages_stars = (long) pricePerComment;
+                    ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
+                        if (res2 instanceof TLRPC.Updates) {
+                            MessagesController.getInstance(currentAccount).processUpdates((TLRPC.Updates) res2, false);
+                            if (cameraView != null) {
+                                cameraView.destroy(true, null);
+                            }
+
+                            int storyId = -1;
+                            for (TL_update.TL_updateStoryID u : findUpdates((TLRPC.Updates) res2, TL_update.TL_updateStoryID.class)) {
+                                if (u.random_id == req2.random_id) {
+                                    storyId = u.id;
+                                    break;
+                                }
+                            }
+                            TL_stories.StoryItem storyItem = null;
+                            for (TL_stories.TL_updateStory u : findUpdates((TLRPC.Updates) res2, TL_stories.TL_updateStory.class)) {
+                                if (u.story != null && (u.story.id == storyId || storyId == -1)) {
+                                    storyItem = u.story;
+                                    break;
+                                }
+                            }
+                            TLRPC.InputGroupCall call = null;
+                            if (storyItem != null && storyItem.media instanceof TLRPC.TL_messageMediaVideoStream) {
+                                call = ((TLRPC.TL_messageMediaVideoStream) storyItem.media).call;
+                            }
+
+                            if (call != null) {
+                                if (LivePlayer.recording != null) {
+                                    LivePlayer.recording.destroy();
+                                    if (LivePlayer.recording != null) {
+                                        LivePlayer.recording = null;
+                                        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.liveStoryUpdated, LivePlayer.recording.getCallId());
+                                    }
+                                }
+
+                                final TL_stories.StoryItem finalStoryItem = storyItem;
+                                final TLRPC.InputGroupCall finalCall = call;
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (!isRtmpStream) {
+                                        LivePlayer.recording = LivePlayer.create(getContext(), currentAccount, finalStoryItem, dialogId, finalStoryItem.id, isRtmpStream, finalCall, true, isFrontface);
+                                    }
+
+                                    if (fromSourceView != null) {
+                                        fromSourceView.show(false);
+                                    }
+                                    fromSourceView = null;
+                                    openType = 0;
+                                    fromRect.set(0, 0, AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y);
+                                    fromRounding = dp(8);
+                                    close(true);
+
+                                    BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                                    finalStoryItem.dialogId = dialogId;
+                                    finalStoryItem.justUploaded = true;
+                                    lastFragment.getOrCreateStoryViewer().open(getContext(), finalStoryItem, null);
+
+                                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.liveStoryUpdated, finalCall.id);
+                                }, 100);
+                            }
+                        } else if (err2 != null) {
+                            if (err2.text.startsWith("STORY_LIVE_ALREADY_")) {
+//                                int storyId = Integer.parseInt(err2.text.substring("STORY_LIVE_ALREADY_".length()));
+                                new AlertDialog.Builder(getContext(), resourcesProvider)
+                                        .setTitle(getString(R.string.LiveStoryAlreadyStreamingTitle))
+                                        .setMessage(getString(R.string.LiveStoryAlreadyStreaming))
+                                        .setPositiveButton(getString(R.string.OK), null)
+                                        .show();
+                            } else if (privacySheet != null) {
+                                BulletinFactory.of(privacySheet.container, resourcesProvider)
+                                        .showForError(err2, true);
+                                if (cancelled != null) {
+                                    cancelled.run();
+                                }
+                            }
+                        }
+                    }));
+                });
+            }, false);
+        privacySheet.show();
+    }
+
+    private TLRPC.InputPeer getLivePeer() {
+        if (livePeer != null) {
+            return livePeer;
+        }
+        if (selectedDialogId != 0) {
+            return MessagesController.getInstance(currentAccount).getInputPeer(selectedDialogId);
+        }
+        return new TLRPC.TL_inputPeerSelf();
     }
 
     private Bitmap getUiBlurBitmap() {
@@ -3329,7 +3565,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 destroyPhotoPaintView();
                 destroyPhotoFilterView();
 
-                isVideo = outputEntry != null && outputEntry.isVideo;
+                mode = outputEntry != null && outputEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
 
                 outputEntry = entries.get(storyIndex);
                 onNavigateStart(PAGE_CAMERA, PAGE_PREVIEW);
@@ -3640,9 +3876,9 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             } else {
                 outputEntry = StoryEntry.asCollage(collageLayoutView.getLayout(), collageLayoutView.getContent());
             }
-            isVideo = outputEntry != null && outputEntry.isVideo;
+            mode = outputEntry != null && outputEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
             if (modeSwitcherView != null) {
-                modeSwitcherView.switchMode(isVideo);
+                modeSwitcherView.switchMode(mode);
             }
             StoryPrivacySelector.applySaved(currentAccount, outputEntry);
             navigateTo(PAGE_PREVIEW, true);
@@ -3914,12 +4150,12 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 showVideoTimer(true, true);
             }, cameraView, true);
 
-            if (!isVideo) {
-                isVideo = true;
+            if (mode != MODE_VIDEO) {
+                mode = MODE_VIDEO;
                 collageListView.setVisible(false, true);
-                showVideoTimer(isVideo, true);
-                modeSwitcherView.switchMode(isVideo);
-                recordControl.startAsVideo(isVideo);
+                showVideoTimer(mode == MODE_VIDEO, true);
+                modeSwitcherView.switchMode(mode);
+                recordControl.startAsVideo(mode == MODE_VIDEO);
             }
         }
 
@@ -4302,7 +4538,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (previewButtons != null) {
             previewButtons.appear(page == PAGE_PREVIEW, animated);
         }
-        showVideoTimer(page == PAGE_CAMERA && isVideo && !collageListView.isVisible() && !inCheck(), animated);
+        showVideoTimer(page == PAGE_CAMERA && (mode == MODE_VIDEO) && !collageListView.isVisible() && !inCheck(), animated);
         if (page != PAGE_PREVIEW) {
             videoTimeView.show(false, animated);
         }
@@ -4344,8 +4580,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             animators.add(ObjectAnimator.ofFloat(timelineView, View.ALPHA, page == PAGE_PREVIEW ? 1f : 0));
             animators.add(ObjectAnimator.ofFloat(coverTimelineView, View.ALPHA, page == PAGE_COVER ? 1f : 0));
 
-            animators.add(ObjectAnimator.ofFloat(muteButton, View.ALPHA, page == PAGE_PREVIEW && isVideo ? 1f : 0));
-            animators.add(ObjectAnimator.ofFloat(playButton, View.ALPHA, page == PAGE_PREVIEW && (isVideo || outputEntry != null && !TextUtils.isEmpty(outputEntry.audioPath)) ? 1f : 0));
+            animators.add(ObjectAnimator.ofFloat(muteButton, View.ALPHA, page == PAGE_PREVIEW && mode == MODE_VIDEO ? 1f : 0));
+            animators.add(ObjectAnimator.ofFloat(playButton, View.ALPHA, page == PAGE_PREVIEW && (mode == MODE_VIDEO || outputEntry != null && !TextUtils.isEmpty(outputEntry.audioPath)) ? 1f : 0));
             animators.add(ObjectAnimator.ofFloat(downloadButton, View.ALPHA, page == PAGE_PREVIEW ? 1f : 0));
             if (themeButton != null) {
                 animators.add(ObjectAnimator.ofFloat(themeButton, View.ALPHA, page == PAGE_PREVIEW && (outputEntry != null && outputEntry.isRepostMessage) ? 1f : 0));
@@ -4380,8 +4616,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             captionContainer.setAlpha(page == PAGE_PREVIEW || page == PAGE_COVER ? 1f : 0);
             captionContainer.setTranslationY(page == PAGE_PREVIEW || page == PAGE_COVER ? 0 : dp(12));
             captionEdit.setAlpha(page == PAGE_COVER ? 0f : 1f);
-            muteButton.setAlpha(page == PAGE_PREVIEW && isVideo ? 1f : 0);
-            playButton.setAlpha(page == PAGE_PREVIEW && (isVideo || outputEntry != null && !TextUtils.isEmpty(outputEntry.audioPath)) ? 1f : 0);
+            muteButton.setAlpha(page == PAGE_PREVIEW && mode == MODE_VIDEO ? 1f : 0);
+            playButton.setAlpha(page == PAGE_PREVIEW && (mode == MODE_VIDEO || outputEntry != null && !TextUtils.isEmpty(outputEntry.audioPath)) ? 1f : 0);
             downloadButton.setAlpha(page == PAGE_PREVIEW ? 1f : 0);
             if (themeButton != null) {
                 themeButton.setAlpha(page == PAGE_PREVIEW && (outputEntry != null && outputEntry.isRepostMessage) ? 1f : 0);
@@ -4422,6 +4658,21 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             }
         });
         containerViewBackAnimator.start();
+    }
+
+    public StoryRecorder setMode(int mode) {
+        if (this.mode == mode)
+            return this;
+        this.mode = mode;
+        if (modeSwitcherView != null) {
+            modeSwitcherView.switchMode(mode);
+        }
+        showVideoTimer(mode == MODE_VIDEO, true);
+        if (collageListView != null) {
+            collageListView.setVisible(false, true);
+        }
+        updateActionBarButtons(false);
+        return this;
     }
 
     private void openThemeSheet() {
@@ -4542,13 +4793,13 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             } else {
                 StoryEntry storyEntry;
                 showVideoTimer(false, true);
-                modeSwitcherView.switchMode(isVideo);
-                recordControl.startAsVideo(isVideo);
+                modeSwitcherView.switchMode(mode);
+                recordControl.startAsVideo(mode == MODE_VIDEO);
 
                 animateGalleryListView(false);
                 if (entry instanceof MediaController.PhotoEntry) {
                     MediaController.PhotoEntry photoEntry = (MediaController.PhotoEntry) entry;
-                    isVideo = photoEntry.isVideo;
+                    mode = photoEntry.isVideo && !photoEntry.isLivePhoto() ? MODE_VIDEO : MODE_PHOTO;
                     storyEntry = StoryEntry.fromPhotoEntry(photoEntry);
                     storyEntry.blurredVideoThumb = blurredBitmap;
                     storyEntry.botId = botId;
@@ -4583,7 +4834,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                     storyEntry.botId = botId;
                     storyEntry.botLang = botLang;
 //                    storyEntry.setupMatrix();
-                    isVideo = storyEntry.isVideo;
+                    mode = storyEntry.isVideo ? MODE_VIDEO : MODE_PHOTO;
                     storyEntry.blurredVideoThumb = blurredBitmap;
                     fromGallery = false;
 
@@ -4667,8 +4918,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             }
             if (StoryRecorder.this.entries != null) {
                 showVideoTimer(false, true);
-                modeSwitcherView.switchMode(isVideo);
-                recordControl.startAsVideo(isVideo);
+                modeSwitcherView.switchMode(mode);
+                recordControl.startAsVideo(mode == MODE_VIDEO);
 
                 selectedEntries = new ArrayList<>();
                 selectedEntriesOrder = new ArrayList<>();
@@ -4764,6 +5015,11 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             draftSavedHint.hide(true);
         }
 
+        if (containerView != null) {
+            containerView.setImportantForAccessibility(open ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        }
+        galleryListView.setImportantForAccessibility(open ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+
         galleryListViewOpening = open;
 
         float from = galleryListView.getTranslationY();
@@ -4850,7 +5106,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         }
         if (toPage == PAGE_PREVIEW || fromPage == PAGE_PREVIEW) {
             downloadButton.setEntry(toPage == PAGE_PREVIEW ? outputEntry : null);
-            if (isVideo) {
+            if (mode == MODE_VIDEO) {
                 muteButton.setVisibility(View.VISIBLE);
                 setIconMuted(outputEntry != null && outputEntry.muted, false);
                 playButton.setVisibility(View.VISIBLE);
@@ -4926,29 +5182,27 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 storiesSelector.setSelected(entries.indexOf(outputEntry));
             }
             timelineView.setMaxCount(!isBot && !isEdit && entries == null && (outputEntry == null || !outputEntry.isCollage() && outputEntry.isVideo) ? 3 : 1);
-            if (outputEntry != null && (outputEntry.isDraft || outputEntry.isEdit || isReposting)) {
-                if (outputEntry.paintFile != null) {
-                    destroyPhotoPaintView();
-                    createPhotoPaintView();
-                    hidePhotoPaintView();
-                }
-//                if (outputEntry.filterState != null) {
-//                    destroyPhotoFilterView();
-//                    createFilterPhotoView();
-//                }
-                if (outputEntry.isVideo && outputEntry.filterState != null) {
-                    VideoEditTextureView textureView = previewView.getTextureView();
-                    if (textureView != null) {
-                        textureView.setDelegate(eglThread -> {
-                            if (eglThread != null && outputEntry != null && outputEntry.filterState != null) {
-                                eglThread.setFilterGLThreadDelegate(FilterShaders.getFilterShadersDelegate(outputEntry.filterState));
-                            }
-                        });
+            if (fromPage != PAGE_COVER) {
+                if (outputEntry != null && (outputEntry.isDraft || outputEntry.isEdit || isReposting)) {
+                    if (outputEntry.paintFile != null) {
+                        destroyPhotoPaintView();
+                        createPhotoPaintView();
+                        hidePhotoPaintView();
                     }
+                    if (outputEntry.isVideo && outputEntry.filterState != null) {
+                        VideoEditTextureView textureView = previewView.getTextureView();
+                        if (textureView != null) {
+                            textureView.setDelegate(eglThread -> {
+                                if (eglThread != null && outputEntry != null && outputEntry.filterState != null) {
+                                    eglThread.setFilterGLThreadDelegate(FilterShaders.getFilterShadersDelegate(outputEntry.filterState));
+                                }
+                            });
+                        }
+                    }
+                    captionEdit.setText(outputEntry.caption);
+                } else if (fromPage != PAGE_COVER) {
+                    captionEdit.clear();
                 }
-                captionEdit.setText(outputEntry.caption);
-            } else {
-                captionEdit.clear();
             }
             previewButtons.setButtonVisible(PreviewButtons.BUTTON_ADJUST, outputEntry == null || (!outputEntry.isRepostMessage || outputEntry.isVideo) && !outputEntry.isCollage());
             previewButtons.setButtonVisible(PreviewButtons.BUTTON_CROP, BuildVars.DEBUG_PRIVATE_VERSION && outputEntry != null && !outputEntry.isRepostMessage && !outputEntry.isCollage());
@@ -5249,8 +5503,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             }
         }
 
-        animators.add(ObjectAnimator.ofFloat(muteButton, View.ALPHA, (editMode == EDIT_MODE_NONE || editMode == EDIT_MODE_TIMELINE) && isVideo ? 1 : 0));
-        animators.add(ObjectAnimator.ofFloat(playButton, View.ALPHA, (editMode == EDIT_MODE_NONE || editMode == EDIT_MODE_TIMELINE) && (isVideo || outputEntry != null && !TextUtils.isEmpty(outputEntry.audioPath)) ? 1 : 0));
+        animators.add(ObjectAnimator.ofFloat(muteButton, View.ALPHA, (editMode == EDIT_MODE_NONE || editMode == EDIT_MODE_TIMELINE) && mode == MODE_VIDEO ? 1 : 0));
+        animators.add(ObjectAnimator.ofFloat(playButton, View.ALPHA, (editMode == EDIT_MODE_NONE || editMode == EDIT_MODE_TIMELINE) && (mode == MODE_VIDEO || outputEntry != null && !TextUtils.isEmpty(outputEntry.audioPath)) ? 1 : 0));
         animators.add(ObjectAnimator.ofFloat(downloadButton, View.ALPHA, (editMode == EDIT_MODE_NONE || editMode == EDIT_MODE_TIMELINE) ? 1 : 0));
         if (themeButton != null) {
             animators.add(ObjectAnimator.ofFloat(themeButton, View.ALPHA, (editMode == EDIT_MODE_NONE || editMode == EDIT_MODE_TIMELINE) && (outputEntry != null && outputEntry.isRepostMessage) ? 1f : 0));
@@ -5528,7 +5782,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             @Override
             protected void onAudioSelect(MessageObject messageObject) {
                 previewView.setupAudio(messageObject, true);
-                if (outputEntry != null && !isVideo) {
+                if (outputEntry != null && mode != MODE_VIDEO) {
                     boolean appear = !TextUtils.isEmpty(outputEntry.audioPath);
                     playButton.drawable.setPause(!previewView.isPlaying(), false);
                     playButton.setVisibility(View.VISIBLE);
@@ -5796,7 +6050,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             }
             titleTextView.setVisibility(View.VISIBLE);
 //            privacySelector.setVisibility(View.VISIBLE);
-            if (isVideo) {
+            if (mode == MODE_VIDEO) {
                 muteButton.setVisibility(View.VISIBLE);
                 playButton.setVisibility(View.VISIBLE);
             } else if (outputEntry != null && !TextUtils.isEmpty(outputEntry.audioPath)) {
@@ -6486,7 +6740,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 outputEntry.messageFile = null;
             }
             outputEntry.messageFile = StoryEntry.makeCacheFile(currentAccount, "webp");
-            Bitmap bitmap = paintView.getBitmap(outputEntry.mediaEntities, outputEntry.resultWidth, outputEntry.resultHeight, false, false, true, !isVideo, outputEntry);
+            Bitmap bitmap = paintView.getBitmap(outputEntry.mediaEntities, outputEntry.resultWidth, outputEntry.resultHeight, false, false, true, mode != MODE_VIDEO, outputEntry);
             try {
                 bitmap.compress(Bitmap.CompressFormat.WEBP, 100, new FileOutputStream(outputEntry.messageFile));
             } catch (Exception e) {
@@ -6667,6 +6921,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             public void toggleDual() {
                 super.toggleDual();
                 dualButton.setValue(isDual());
+                dualButton.setContentDescription(getString(isDual() ? R.string.AccDescrDualCameraOn : R.string.AccDescrDualCameraOff));
 //                recordControl.setDual(isDual());
                 setCameraFlashModeIcon(getCurrentFlashMode(), true);
             }
@@ -6688,6 +6943,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                     }, 340);
                 }
                 dualButton.setValue(isDual());
+                dualButton.setContentDescription(getString(isDual() ? R.string.AccDescrDualCameraOn : R.string.AccDescrDualCameraOff));
             }
 
             @Override
@@ -6831,7 +7087,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                             if (lastBitmap != bitmap2) {
                                 bitmap2.recycle();
                             }
-                            Utilities.blurBitmap(lastBitmap, 7, 1, lastBitmap.getWidth(), lastBitmap.getHeight(), lastBitmap.getRowBytes());
+                            Utilities.blurBitmap(lastBitmap, 7);
                             File file = new File(ApplicationLoader.getFilesDirFixed(), "cthumb.jpg");
                             FileOutputStream stream = new FileOutputStream(file);
                             lastBitmap.compress(Bitmap.CompressFormat.JPEG, 87, stream);
@@ -6893,8 +7149,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         dialog.show();
         View positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (positiveButton instanceof TextView) {
-            ((TextView) positiveButton).setTextColor(Theme.getColor(Theme.key_text_RedBold, resourcesProvider));
-            positiveButton.setBackground(Theme.createRadSelectorDrawable(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_text_RedBold, resourcesProvider), (int) (0.2f * 255)), 6, 6));
+            ThemeBind.textColor((TextView) positiveButton, Theme.key_text_RedBold, resourcesProvider);
+            ThemeBind.selectorBackground(positiveButton, Theme.createRadSelectorDrawable(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_text_RedBold, resourcesProvider), (int) (0.2f * 255)), 6, 6), null, ThemeBind.alpha(Theme.key_text_RedBold, (int) (0.2f * 255)), resourcesProvider);
         }
     }
 
@@ -6959,7 +7215,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 collageLayoutView.setCameraThumb(drawable);
                 if (activity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
                     new AlertDialog.Builder(getContext(), resourcesProvider)
-                        .setTopAnimation(R.raw.permission_request_camera, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
+                        .setTopAnimation(R.raw.permission_request_camera, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
                         .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionNoCameraWithHint)))
                         .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                             try {
@@ -7097,7 +7353,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 animateGalleryListView(true);
             } else {
                 new AlertDialog.Builder(getContext(), resourcesProvider)
-                    .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
+                    .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
                     .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionStorageWithHint)))
                     .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                         try {
@@ -7115,7 +7371,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         } else if (requestCode == 112) {
             if (!granted) {
                 new AlertDialog.Builder(getContext(), resourcesProvider)
-                    .setTopAnimation(R.raw.permission_request_camera, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
+                    .setTopAnimation(R.raw.permission_request_camera, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
                     .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionNoCameraMicVideo)))
                     .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                         try {
@@ -7133,7 +7389,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         } else if (requestCode == 115) {
             if (!granted) {
                 new AlertDialog.Builder(getContext(), resourcesProvider)
-                    .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground))
+                    .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
                     .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionNoAudioStorageStory)))
                     .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                         try {
@@ -7270,9 +7526,9 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         if (shouldBeVisible == isBackgroundVisible) {
             return;
         }
-        if (activity instanceof LaunchActivity) {
-            LaunchActivity launchActivity = (LaunchActivity) activity;
-            launchActivity.drawerLayoutContainer.setAllowDrawContent(shouldBeVisible);
+
+        if (activityVisibilityController != null) {
+            activityVisibilityController.setHidden(!shouldBeVisible);
         }
         isBackgroundVisible = shouldBeVisible;
     }
@@ -7358,7 +7614,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     public void setIconMuted(boolean muted, boolean animated) {
         if (muteButtonDrawable == null) {
-            muteButtonDrawable = new RLottieDrawable(R.raw.media_mute_unmute, "media_mute_unmute", AndroidUtilities.dp(28), AndroidUtilities.dp(28), true, null);
+            muteButtonDrawable = new RLottieDrawable(R.raw.media_mute_unmute, AndroidUtilities.dp(28), AndroidUtilities.dp(28), true, null);
             muteButtonDrawable.multiplySpeed(1.5f);
         }
         muteButton.setAnimation(muteButtonDrawable);
@@ -7439,7 +7695,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     public ImageView getThemeButton() {
         if (themeButton == null) {
-            themeButtonDrawable = new RLottieDrawable(R.raw.sun_outline, "" + R.raw.sun_outline, dp(28), dp(28), true, null);
+            themeButtonDrawable = new RLottieDrawable(R.raw.sun_outline, dp(28), dp(28), true, null);
             themeButtonDrawable.setPlayInDirectionOfCustomEndFrame(true);
             if (!(outputEntry != null && outputEntry.isDark)) {
                 themeButtonDrawable.setCustomEndFrame(0);
@@ -7450,10 +7706,10 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             }
             themeButtonDrawable.beginApplyLayerColors();
             int color = Theme.getColor(Theme.key_chats_menuName, resourcesProvider);
-            themeButtonDrawable.setLayerColor("Sunny.**", color);
-            themeButtonDrawable.setLayerColor("Path 6.**", color);
-            themeButtonDrawable.setLayerColor("Path.**", color);
-            themeButtonDrawable.setLayerColor("Path 5.**", color);
+            themeButtonDrawable.setLayerColor("Sunny", color);
+            themeButtonDrawable.setLayerColor("Path 6", color);
+            themeButtonDrawable.setLayerColor("Path", color);
+            themeButtonDrawable.setLayerColor("Path 5", color);
             themeButtonDrawable.commitApplyLayerColors();
             themeButton = new ImageView(getContext());
             themeButton.setScaleType(ImageView.ScaleType.CENTER);
@@ -7646,17 +7902,20 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     }
 
     private void updateActionBarButtons(boolean animated) {
-        showVideoTimer(currentPage == PAGE_CAMERA && isVideo && !collageListView.isVisible() && !inCheck(), animated);
+        showVideoTimer(currentPage == PAGE_CAMERA && mode == MODE_VIDEO && !collageListView.isVisible() && !inCheck(), animated);
         collageButton.setSelected(collageLayoutView.hasLayout());
         setActionBarButtonVisible(backButton, collageListView == null || !collageListView.isVisible(), animated);
-        setActionBarButtonVisible(flashButton, !animatedRecording && currentPage == PAGE_CAMERA && flashButtonMode != null && !collageListView.isVisible() && !inCheck(), animated);
-        setActionBarButtonVisible(dualButton, !animatedRecording && currentPage == PAGE_CAMERA && cameraView != null && cameraView.dualAvailable() && !collageListView.isVisible() && !collageLayoutView.hasLayout(), animated);
-        setActionBarButtonVisible(collageButton, !animatedRecording && currentPage == PAGE_CAMERA && !collageListView.isVisible(), animated);
+        setActionBarButtonVisible(flashButton, !animatedRecording && mode != MODE_LIVE && currentPage == PAGE_CAMERA && flashButtonMode != null && !collageListView.isVisible() && !inCheck(), animated);
+        setActionBarButtonVisible(dualButton, !animatedRecording && mode != MODE_LIVE && currentPage == PAGE_CAMERA && cameraView != null && cameraView.dualAvailable() && !collageListView.isVisible() && !collageLayoutView.hasLayout(), animated);
+        setActionBarButtonVisible(collageButton, !animatedRecording && mode != MODE_LIVE && currentPage == PAGE_CAMERA && !collageListView.isVisible(), animated);
         setActionBarButtonVisible(collageRemoveButton, collageListView.isVisible(), animated);
         final float collageProgress = collageLayoutView.hasLayout() ? collageLayoutView.getFilledProgress() : 0.0f;
         recordControl.setCollageProgress(collageProgress, animated);
         removeCollageHint.show(collageListView.isVisible());
         animateRecording(animatedRecording, animated);
+
+        AndroidUtilities.updateViewShow(liveSettingsButton, mode == MODE_LIVE && currentPage == PAGE_CAMERA);
+        AndroidUtilities.updateViewShow(rotateButton, mode == MODE_LIVE && currentPage == PAGE_CAMERA);
     }
 
     private void updateActionBarButtonsOffsets() {

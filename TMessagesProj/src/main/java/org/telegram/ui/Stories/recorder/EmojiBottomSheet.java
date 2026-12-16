@@ -72,7 +72,7 @@ import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
-import androidx.recyclerview.widget.LinearSmoothScrollerCustom;
+import org.telegram.ui.recyclerview.LinearSmoothScrollerCustom;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -101,6 +101,7 @@ import org.telegram.ui.ActionBar.AdjustPanLayoutHelper;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ContextLinkCell;
 import org.telegram.ui.Cells.StickerSetNameCell;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -323,7 +324,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.recentDocumentsDidLoad);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.recentDocumentsDidLoad);
         }
 
         @Override
@@ -355,7 +356,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
                 if (viewType == VIEW_TYPE_PAD) {
                     view = new View(getContext());
                 } else if (viewType == VIEW_TYPE_HEADER) {
-                    final StickerSetNameCell cell1 = new StickerSetNameCell(getContext(), false, resourcesProvider);
+                    final StickerSetNameCell cell1 = new StickerSetNameCell(getContext(), false, resourcesProvider, false);
                     cell1.setText(LocaleController.getString(R.string.FeaturedGifs), 0);
                     view = cell1;
                     final RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
@@ -1340,11 +1341,12 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
                 if (viewType == VIEW_TYPE_PAD) {
                     view = new View(getContext());
                 } else if (viewType == VIEW_TYPE_HEADER) {
-                    view = new StickerSetNameCell(getContext(), true, resourcesProvider);
+                    view = new StickerSetNameCell(getContext(), true, resourcesProvider, false);
                 } else if (viewType == VIEW_TYPE_NOT_FOUND) {
                     view = new NoEmojiView(getContext(), currentType == PAGE_TYPE_EMOJI);
                 } else if (viewType == VIEW_TYPE_WIDGETS) {
                     StoryWidgetsCell cell = new StoryWidgetsCell(getContext());
+                    widgetsCells.add(cell);
                     cell.setOnButtonClickListener(EmojiBottomSheet.this::onWidgetClick);
                     view = cell;
                 } else {
@@ -1382,14 +1384,18 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
                     EmojiListView.EmojiImageView imageView = (EmojiListView.EmojiImageView) holder.itemView;
                     if (document == plus) {
                         imageView.setSticker(null);
-                        Drawable circle = Theme.createRoundRectDrawable(dp(28), Theme.multAlpha(getThemedColor(Theme.key_chat_emojiPanelIcon), .12f));
-                        Drawable drawable = getResources().getDrawable(R.drawable.filled_add_sticker).mutate();
-                        drawable.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_chat_emojiPanelIcon), PorterDuff.Mode.MULTIPLY));
-                        CombinedDrawable combinedDrawable = new CombinedDrawable(circle, drawable);
-                        combinedDrawable.setCustomSize(dp(56), dp(56));
-                        combinedDrawable.setIconSize(dp(24), dp(24));
-                        combinedDrawable.setCenter(true);
-                        imageView.setDrawable(combinedDrawable);
+                        if (imageView.plusDrawable == null) {
+                            Drawable circle = Theme.createRoundRectDrawable(dp(28), 0xFFFFFFFF);
+                            ThemeBind.drawableColorFilter(imageView, circle, ThemeBind.multAlpha(Theme.key_chat_emojiPanelIcon, .12f), EmojiBottomSheet.this.resourcesProvider, PorterDuff.Mode.SRC_IN);
+                            Drawable drawable = getResources().getDrawable(R.drawable.filled_add_sticker).mutate();
+                            ThemeBind.drawableColorFilter(imageView, drawable, Theme.key_chat_emojiPanelIcon, EmojiBottomSheet.this.resourcesProvider, PorterDuff.Mode.MULTIPLY);
+                            CombinedDrawable combinedDrawable = new CombinedDrawable(circle, drawable);
+                            combinedDrawable.setCustomSize(dp(56), dp(56));
+                            combinedDrawable.setIconSize(dp(24), dp(24));
+                            combinedDrawable.setCenter(true);
+                            imageView.plusDrawable = combinedDrawable;
+                        }
+                        imageView.setDrawable(imageView.plusDrawable);
                         return;
                     }
                     final long documentId = position >= documentIds.size() ? 0L : documentIds.get(position);
@@ -1488,7 +1494,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
     }
 
     public boolean canShowWidget(Integer id) {
-        return true;
+        return id != WIDGET_CAPTIONS; // only where a video's speech can be captioned
     }
 
     public boolean canClickWidget(Integer id) {
@@ -1546,6 +1552,24 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
 
     public static int savedPosition = 1;
 
+    private int fixedNavBarColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        try {
+            if (navBarColorKey < 0 && navBarColor == fixedNavBarColor) {
+                final int color = Theme.getColor(Theme.key_dialogBackground, resourcesProvider);
+                if (color != navBarColor) {
+                    fixedNavBarColor = navBarColor = color;
+                    setOverlayNavBarColor(color);
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
     public EmojiBottomSheet(Context context, boolean onlyStickers, Theme.ResourcesProvider resourcesProvider, boolean greeting) {
         super(context, true, resourcesProvider);
 
@@ -1554,6 +1578,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
 
         useSmoothKeyboard = true;
         fixNavigationBar(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
+        fixedNavBarColor = navBarColor;
 
         occupyNavigationBar = true;
         setUseLightStatusBar(false);
@@ -1621,8 +1646,8 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
             containerView.addView(tabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
         }
 
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.stickersDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.groupStickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.stickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.groupStickersDidLoad);
         FileLog.disableGson(true);
 
         if (!onlyStickers) {
@@ -1860,6 +1885,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
     private static class EmojiListView extends RecyclerListView {
         public static class EmojiImageView extends View {
 
+            public Drawable plusDrawable;
             public boolean notDraw;
             public boolean emoji;
 
@@ -2438,9 +2464,30 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
 
     }
 
-    private static class SearchField extends FrameLayout {
+    private static class SearchField extends FrameLayout implements Theme.Colorable {
 
         private final Theme.ResourcesProvider resourcesProvider;
+
+        @Override
+        public void updateColors() {
+            try {
+                if (searchImageDrawable != null) {
+                    searchImageDrawable.setColor(Theme.getColor(Theme.key_chat_emojiSearchIcon, resourcesProvider));
+                }
+                if (searchImageView != null) {
+                    searchImageView.invalidate();
+                }
+                if (editText != null) {
+                    editText.setCursorColor(Theme.getColor(Theme.key_featuredStickers_addedIcon, resourcesProvider));
+                    editText.setHandlesColor(Theme.getColor(Theme.key_featuredStickers_addedIcon, resourcesProvider));
+                }
+                if (clear != null) {
+                    clear.invalidate();
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
 
         private final FrameLayout box;
 
@@ -2462,7 +2509,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
             this.resourcesProvider = resourcesProvider;
 
             box = new FrameLayout(context);
-            box.setBackground(Theme.createRoundRectDrawable(dp(18), Theme.getColor(Theme.key_chat_emojiSearchBackground, resourcesProvider)));
+            ThemeBind.fillBackground(box, Theme.createRoundRectDrawable(dp(18), Theme.getColor(Theme.key_chat_emojiSearchBackground, resourcesProvider)), ThemeBind.of(Theme.key_chat_emojiSearchBackground), resourcesProvider);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 box.setClipToOutline(true);
                 box.setOutlineProvider(new ViewOutlineProvider() {
@@ -2507,8 +2554,8 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
                 }
             };
             editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-            editText.setHintTextColor(Theme.getColor(Theme.key_chat_emojiSearchIcon, resourcesProvider));
-            editText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            ThemeBind.hintTextColor(editText, Theme.key_chat_emojiSearchIcon, resourcesProvider);
+            ThemeBind.textColor(editText, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
             editText.setBackgroundDrawable(null);
             editText.setPadding(0, 0, 0, 0);
             editText.setMaxLines(1);
@@ -2516,8 +2563,8 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
             editText.setSingleLine(true);
             editText.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
             editText.setHint(LocaleController.getString(R.string.Search));
-            editText.setCursorColor(Theme.getColor(Theme.key_featuredStickers_addedIcon, resourcesProvider));
-            editText.setHandlesColor(Theme.getColor(Theme.key_featuredStickers_addedIcon, resourcesProvider));
+            ThemeBind.cursorColor(editText, Theme.key_featuredStickers_addedIcon, resourcesProvider);
+            ThemeBind.editHandlesColor(editText, Theme.key_featuredStickers_addedIcon, resourcesProvider);
             editText.setCursorSize(dp(20));
             editText.setCursorWidth(1.5f);
             editText.setTranslationY(dp(-2));
@@ -2575,7 +2622,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
                     return Theme.getColor(Theme.key_chat_emojiSearchIcon, resourcesProvider);
                 }
             });
-            clear.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_CIRCLE_20DP, AndroidUtilities.dp(15)));
+            ThemeBind.selectorBackground(clear, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_CIRCLE_20DP, AndroidUtilities.dp(15)), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
             clear.setAlpha(0f);
             clear.setScaleX(.7f);
             clear.setScaleY(.7f);
@@ -2886,6 +2933,16 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
     public static final int WIDGET_REACTION = 3;
     public static final int WIDGET_LINK = 4;
     public static final int WIDGET_WEATHER = 5;
+    public static final int WIDGET_CAPTIONS = 6;
+
+    private final ArrayList<StoryWidgetsCell> widgetsCells = new ArrayList<>();
+
+    /** What {@link #canShowWidget} says has changed while the sheet is open (the video's language was heard). */
+    public void updateWidgets() {
+        for (StoryWidgetsCell cell : widgetsCells) {
+            cell.updateCaptions();
+        }
+    }
 
     private class StoryWidgetsCell extends View {
 
@@ -2911,7 +2968,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
                 Weather.State weather = Weather.getCached();
                 Button[] btn = new Button[] { null };
                 CharSequence text = Emoji.replaceEmoji((weather == null ? "🌤" : weather.getEmoji()) + " " + (weather == null ? (Weather.isDefaultCelsius() ? "24°C" : "72°F") : weather.getTemperature()), textPaint.getFontMetricsInt(), false);
-                if (MessagesController.getInstance(currentAccount).storyWeatherPreload && PermissionRequest.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) && weather == null) {
+                if (MessagesController.getInstance(currentAccount).config.storyWeatherPreload.get() && PermissionRequest.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) && weather == null) {
                     text = new SpannableStringBuilder("___");
                     ((SpannableStringBuilder) text).setSpan(new LoadingSpan(this, dp(68)), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     btn[0] = new Button(this, WIDGET_WEATHER, text);
@@ -2923,12 +2980,33 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
                 }
                 widgets.add(btn[0] == null ? new Button(this, WIDGET_WEATHER, text) : btn[0]);
             }
+            if (canShowWidget(WIDGET_CAPTIONS))
+                widgets.add(new Button(WIDGET_CAPTIONS, R.drawable.filled_widget_captions, LocaleController.getString(R.string.StoryWidgetCaptions)));
             if (canShowWidget(WIDGET_AUDIO))
                 widgets.add(new Button(WIDGET_AUDIO, R.drawable.filled_widget_music, LocaleController.getString(R.string.StoryWidgetAudio)));
             if (canShowWidget(WIDGET_PHOTO))
                 widgets.add(new Button(WIDGET_PHOTO, R.drawable.filled_premium_camera, LocaleController.getString(R.string.StoryWidgetPhoto)));
             if (canShowWidget(WIDGET_REACTION))
                 widgets.add(new ReactionWidget());
+        }
+
+        /** Adds or removes the Captions button (before Audio), as {@link #canShowWidget} says now. */
+        public void updateCaptions() {
+            final boolean show = canShowWidget(WIDGET_CAPTIONS);
+            int index = -1, insertAt = widgets.size();
+            for (int i = 0; i < widgets.size(); ++i) {
+                final int id = widgets.get(i).id;
+                if (id == WIDGET_CAPTIONS) index = i;
+                if (insertAt == widgets.size() && (id == WIDGET_AUDIO || id == WIDGET_PHOTO || id == WIDGET_REACTION)) insertAt = i;
+            }
+            if (show == (index >= 0)) return;
+            if (show) {
+                widgets.add(insertAt, new Button(WIDGET_CAPTIONS, R.drawable.filled_widget_captions, LocaleController.getString(R.string.StoryWidgetCaptions)));
+            } else {
+                widgets.remove(index);
+            }
+            requestLayout();
+            invalidate();
         }
 
         private abstract class BaseWidget {

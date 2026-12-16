@@ -35,15 +35,14 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.CustomTabsCopyReceiver;
+import org.telegram.messenger.FeedReports;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.ShareBroadcastReceiver;
-import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
-import org.telegram.messenger.Utilities;
 import org.telegram.messenger.support.customtabs.CustomTabsCallback;
 import org.telegram.messenger.support.customtabs.CustomTabsClient;
 import org.telegram.messenger.support.customtabs.CustomTabsIntent;
@@ -62,10 +61,10 @@ import org.telegram.ui.ActionBar.BottomSheetTabs;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.BubbleActivity;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.web.RestrictedDomainsList;
 
 import java.lang.ref.WeakReference;
 import java.net.IDN;
+import java.net.URISyntaxException;
 import java.net.URLEncoder;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -118,7 +117,7 @@ public class Browser {
                 @Override
                 public void onServiceConnected(CustomTabsClient client) {
                     customTabsClient = client;
-                    if (SharedConfig.customTabs) {
+                    if (MessagesController.getInstance(UserConfig.selectedAccount).isWebBrowserUseCustomTabs()) {
                         if (customTabsClient != null) {
                             try {
                                 customTabsClient.warmup(0);
@@ -174,10 +173,14 @@ public class Browser {
     }
 
     public static void openUrlInSystemBrowser(Context context, String url) {
+        openUrlInSystemBrowser(context, url, false);
+    }
+
+    public static void openUrlInSystemBrowser(Context context, String url, boolean keepWebAuthTokens) {
         if (url == null) {
             return;
         }
-        openUrl(context, Uri.parse(url), false, true, false, null, null, false, false, false);
+        openUrl(context, Uri.parse(url), false, true, false, null, null, false, false, false, keepWebAuthTokens);
     }
 
     public static void openUrl(Context context, Uri uri) {
@@ -241,6 +244,10 @@ public class Browser {
         );
     }
 
+    public static boolean isGetPremiumUrl(String url) {
+        return url != null && url.matches("(?i)^(https?://)?(t\\.me|telegram\\.me|telegram\\.dog)/getpremium([/?#].*)?$");
+    }
+
     public static class Progress {
 
         private Runnable onInitListener;
@@ -300,9 +307,78 @@ public class Browser {
         openUrl(context, uri, allowCustom, tryTelegraph, false, inCaseLoading, null, false, true, false);
     }
 
+    private static boolean isWebAuthTokenParam(String part) {
+        final int eq = part.indexOf('=');
+        String name = eq < 0 ? part : part.substring(0, eq);
+        for (int i = 0; i < 4; ++i) {
+            final String decoded = Uri.decode(name);
+            if (TextUtils.equals(decoded, name)) break;
+            name = decoded;
+        }
+        while (name.startsWith("?")) {
+            name = name.substring(1);
+        }
+        name = name.toLowerCase();
+        return name.startsWith("tgwebauth") || name.equals("autologin_token");
+    }
+
+    private static String withoutWebAuthTokenParams(String encoded) {
+        if (encoded == null) return null;
+        final StringBuilder sb = new StringBuilder();
+        boolean removed = false, first = true;
+        for (String part : encoded.split("&", -1)) {
+            if (isWebAuthTokenParam(part)) {
+                removed = true;
+                continue;
+            }
+            if (!first) sb.append('&');
+            first = false;
+            sb.append(part);
+        }
+        return removed ? sb.toString() : null;
+    }
+
+    private static String withoutWebAuthTokenFragmentParams(String encoded) {
+        if (encoded == null) return null;
+        final int question = encoded.indexOf('?');
+        if (question < 0) {
+            return withoutWebAuthTokenParams(encoded);
+        }
+        final String routePart = encoded.substring(0, question);
+        final String paramsPart = encoded.substring(question + 1);
+        final String route = withoutWebAuthTokenParams(routePart);
+        final String params = withoutWebAuthTokenParams(paramsPart);
+        if (route == null && params == null) return null;
+        final String rest = params != null ? params : paramsPart;
+        return (route != null ? route : routePart) + (rest.isEmpty() ? "" : "?" + rest);
+    }
+
+    public static Uri withoutWebAuthTokens(Uri uri) {
+        if (uri == null || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
+            return uri;
+        }
+        final String query = withoutWebAuthTokenParams(uri.getEncodedQuery());
+        final String fragment = withoutWebAuthTokenFragmentParams(uri.getEncodedFragment());
+        if (query == null && fragment == null) {
+            return uri;
+        }
+        final Uri.Builder builder = uri.buildUpon();
+        if (query != null) builder.encodedQuery(query.isEmpty() ? null : query);
+        if (fragment != null) builder.encodedFragment(fragment.isEmpty() ? null : fragment);
+        return builder.build();
+    }
+
     public static void openUrl(final Context context, Uri uri, boolean _allowCustom, boolean tryTelegraph, boolean forceNotInternalForApps, Progress inCaseLoading, String browser, boolean allowIntent, boolean allowInAppBrowser, boolean forceRequest) {
+        openUrl(context, uri, _allowCustom, tryTelegraph, forceNotInternalForApps, inCaseLoading, browser, allowIntent, allowInAppBrowser, forceRequest, false);
+    }
+
+    public static void openUrl(final Context context, Uri uri, boolean _allowCustom, boolean tryTelegraph, boolean forceNotInternalForApps, Progress inCaseLoading, String browser, boolean allowIntent, boolean allowInAppBrowser, boolean forceRequest, boolean keepWebAuthTokens) {
         if (context == null || uri == null) {
             return;
+        }
+        FeedReports.pendingLink.opened(uri.toString()); // a chat's open_link, sent at the open
+        if (!keepWebAuthTokens) {
+            uri = withoutWebAuthTokens(uri);
         }
         final int currentAccount = UserConfig.selectedAccount;
         boolean[] forceBrowser = new boolean[]{false};
@@ -347,6 +423,7 @@ public class Browser {
                                 }
                             }
                         }
+                        FeedReports.instantViewAnswered(finalUri.toString(), ok); // News's open_iv of this link: a fallback is external
                         if (!ok) {
                             openUrl(context, finalUri, allowCustom, false);
                         }
@@ -372,6 +449,8 @@ public class Browser {
         }
         try {
             String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+            if (scheme != null && scheme.contains("."))
+                return;
             if ("http".equals(scheme) || "https".equals(scheme)) {
                 try {
                     uri = uri.normalizeScheme();
@@ -380,26 +459,15 @@ public class Browser {
                 }
             }
             String host = AndroidUtilities.getHostAuthority(uri.toString().toLowerCase());
-            if (AccountInstance.getInstance(currentAccount).getMessagesController().autologinDomains.contains(host)) {
-                String token = "autologin_token=" + URLEncoder.encode(AccountInstance.getInstance(UserConfig.selectedAccount).getMessagesController().autologinToken, "UTF-8");
-                String url = uri.toString();
-                int idx = url.indexOf("://");
-                String path = idx >= 0 && idx <= 5 && !url.substring(0, idx).contains(".") ? url.substring(idx + 3) : url;
-                String fragment = uri.getEncodedFragment();
-                String finalPath = fragment == null ? path : path.substring(0, path.indexOf("#" + fragment));
-                if (finalPath.indexOf('?') >= 0) {
-                    finalPath += "&" + token;
-                } else {
-                    finalPath += "?" + token;
-                }
-                if (fragment != null) {
-                    finalPath += "#" + fragment;
-                }
-                uri = Uri.parse("https://" + finalPath);
+            if (AccountInstance.getInstance(currentAccount).getMessagesController().config.autologinDomains.get().contains(host)) {
+                final String autologin_token = URLEncoder.encode(AccountInstance.getInstance(UserConfig.selectedAccount).getMessagesController().autologinToken, "UTF-8");
+                uri = uri.buildUpon()
+                    .appendQueryParameter("autologin_token", autologin_token)
+                    .build();
             }
-            if (allowCustom && !SharedConfig.inappBrowser && SharedConfig.customTabs && !internalUri && !scheme.equals("tel") && !isTonsite(uri.toString())) {
+            if (allowCustom && !(uri != null && MessagesController.getInstance(currentAccount).isWebBrowserOpenInApp(uri.toString())) && MessagesController.getInstance(currentAccount).isWebBrowserUseCustomTabs() && !internalUri && !scheme.equals("tel") && !isTonsite(uri.toString())) {
                 if (forceBrowser[0] || !openInExternalApp(context, uri.toString(), false) || !hasAppToOpen(context, uri.toString())) {
-                    if (MessagesController.getInstance(currentAccount).authDomains.contains(host)) {
+                    if (MessagesController.getInstance(currentAccount).config.authDomains.get().contains(host)) {
                         Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         ApplicationLoader.applicationContext.startActivity(intent);
@@ -429,11 +497,12 @@ public class Browser {
             FileLog.e(e);
         }
         try {
+
+
             final boolean inappBrowser = (
                 allowInAppBrowser && BubbleActivity.instance == null &&
-                SharedConfig.inappBrowser &&
+                uri != null && MessagesController.getInstance(currentAccount).isWebBrowserOpenInApp(uri.toString()) &&
                 TextUtils.isEmpty(browserPackage) &&
-                !RestrictedDomainsList.getInstance().isRestricted(AndroidUtilities.getHostAuthority(uri, true)) &&
                 (uri.getScheme() == null || "https".equals(uri.getScheme()) || "http".equals(uri.getScheme()) || "tonsite".equals(uri.getScheme()))
                 ||
                 isTonsite(uri.toString())
@@ -494,6 +563,7 @@ public class Browser {
     }
 
     public static boolean openInTelegramBrowser(Context context, String url, Browser.Progress progress) {
+        FeedReports.pendingLink.opened(url); // a chat's open_link, sent at the open
         if (LaunchActivity.instance != null) {
             BottomSheetTabs tabs = LaunchActivity.instance.getBottomSheetTabs();
             if (tabs != null && tabs.tryReopenTab(url) != null) {
@@ -501,12 +571,14 @@ public class Browser {
             }
         }
         BaseFragment fragment = LaunchActivity.getSafeLastFragment();
+        if (fragment != null && fragment.getArticleViewer() != null) {
+            fragment.getArticleViewer().open(url, progress);
+            return true;
+        }
         if (fragment != null && fragment.getParentLayout() instanceof ActionBarLayout) {
             fragment = ((ActionBarLayout) fragment.getParentLayout()).getSheetFragment();
         }
-        if (fragment == null) {
-            return false;
-        }
+        if (fragment == null) return false;
         fragment.createArticleViewer(false).open(url, progress);
         return true;
     }
@@ -516,12 +588,13 @@ public class Browser {
     }
     public static boolean openInExternalBrowser(Context context, String url, boolean allowIntent, String browser) {
         if (url == null) return false;
+        FeedReports.pendingLink.opened(url); // a chat's open_link, sent at the open
         try {
             Uri uri = Uri.parse(url);
             final boolean isIntentScheme = uri.getScheme() != null && uri.getScheme().equalsIgnoreCase("intent");
             if (isIntentScheme && !allowIntent) return false;
             final Intent intent = isIntentScheme ?
-                    Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME) :
+                    parseWebIntent(uri.toString()) :
                     new Intent(Intent.ACTION_VIEW, uri);
             if (!TextUtils.isEmpty(browser)) {
                 intent.setPackage(browser);
@@ -562,6 +635,19 @@ public class Browser {
         return false;
     }
 
+    // intent:// links come from web content: like Chrome, only let them reach browsable activities
+    public static Intent parseWebIntent(String url) throws URISyntaxException {
+        final Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        intent.setComponent(null);
+        final Intent selector = intent.getSelector();
+        if (selector != null) {
+            selector.addCategory(Intent.CATEGORY_BROWSABLE);
+            selector.setComponent(null);
+        }
+        return intent;
+    }
+
     public static boolean openInExternalApp(Context context, String url, boolean allowIntent) {
         if (url == null) return false;
         try {
@@ -571,13 +657,13 @@ public class Browser {
                 uri,
                 uri.getScheme() == null ? "https" : uri.getScheme(),
                     null, uri.getHost() != null ? uri.getHost().toLowerCase() : uri.getHost(),
-                TextUtils.isEmpty(uri.getPath()) ? "/" : uri.getPath()
+                TextUtils.isEmpty(uri.getEncodedPath()) ? "/" : uri.getEncodedPath()
             );
             uri = Uri.parse(url);
             final boolean isIntentScheme = url.startsWith("intent://") || uri.getScheme() != null && uri.getScheme().equalsIgnoreCase("intent");
             if (isIntentScheme && !allowIntent) return false;
             final Intent intent = isIntentScheme ?
-                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME) :
+                parseWebIntent(uri.toString()) :
                 new Intent(Intent.ACTION_VIEW, uri);
             if (!isIntentScheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 intent.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -689,7 +775,7 @@ public class Browser {
         String host = AndroidUtilities.getHostAuthority(uri);
         host = host != null ? host.toLowerCase() : "";
 
-        if (MessagesController.getInstance(UserConfig.selectedAccount).authDomains.contains(host)) {
+        if (MessagesController.getInstance(UserConfig.selectedAccount).config.authDomains.get().contains(host)) {
             if (forceBrowser != null) {
                 forceBrowser[0] = true;
             }
@@ -844,8 +930,8 @@ public class Browser {
             modifiedUriBuilder.append(scheme).append("://");
         }
         if (newUserInfo == null) {
-            if (originalUri.getUserInfo() != null) {
-                modifiedUriBuilder.append(originalUri.getUserInfo()).append("@");
+            if (originalUri.getEncodedUserInfo() != null) {
+                modifiedUriBuilder.append(originalUri.getEncodedUserInfo()).append("@");
             }
         } else if (!TextUtils.isEmpty(newUserInfo)) {
             modifiedUriBuilder.append(newUserInfo).append("@");
@@ -862,16 +948,68 @@ public class Browser {
         }
         if (newPath != null) {
             modifiedUriBuilder.append(newPath);
-        } else if (originalUri.getPath() != null) {
-            modifiedUriBuilder.append(originalUri.getPath());
+        } else if (originalUri.getEncodedPath() != null) {
+            modifiedUriBuilder.append(originalUri.getEncodedPath());
         }
-        if (originalUri.getQuery() != null) {
-            modifiedUriBuilder.append("?").append(originalUri.getQuery());
+        if (originalUri.getEncodedQuery() != null) {
+            modifiedUriBuilder.append("?").append(originalUri.getEncodedQuery());
         }
-        if (originalUri.getFragment() != null) {
-            modifiedUriBuilder.append("#").append(originalUri.getFragment());
+        if (originalUri.getEncodedFragment() != null) {
+            modifiedUriBuilder.append("#").append(originalUri.getEncodedFragment());
         }
         return modifiedUriBuilder.toString();
+    }
+
+    // readable url for confirmation dialogs: %xx decoded in path, query and fragment only
+    public static String formatUrlForDisplay(String url, boolean unicodeHost) {
+        if (url == null) return null;
+        try {
+            final Uri uri = Uri.parse(url);
+            if (uri.getHost() == null) return url;
+            final StringBuilder sb = new StringBuilder();
+            if (uri.getScheme() != null) {
+                sb.append(uri.getScheme()).append("://");
+            }
+            if (uri.getEncodedUserInfo() != null) {
+                sb.append(uri.getEncodedUserInfo()).append("@");
+            }
+            sb.append(unicodeHost ? IDN_toUnicode(uri.getHost()) : uri.getHost());
+            if (uri.getPort() != -1) {
+                sb.append(":").append(uri.getPort());
+            }
+            if (uri.getEncodedPath() != null) {
+                sb.append(decodeForDisplay(uri.getEncodedPath()));
+            }
+            if (uri.getEncodedQuery() != null) {
+                sb.append("?").append(decodeForDisplay(uri.getEncodedQuery()));
+            }
+            if (uri.getEncodedFragment() != null) {
+                sb.append("#").append(decodeForDisplay(uri.getEncodedFragment()));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            FileLog.e(e, false);
+            return url;
+        }
+    }
+
+    private static String decodeForDisplay(String encoded) {
+        if (encoded.indexOf('%') < 0) return encoded;
+        final String decoded = Uri.decode(encoded);
+        if (decoded.indexOf('\uFFFD') >= 0) return encoded;
+        final StringBuilder sb = new StringBuilder(decoded.length());
+        for (int i = 0; i < decoded.length(); ) {
+            final int cp = decoded.codePointAt(i);
+            final int len = Character.charCount(cp);
+            if (Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT) {
+                // keep invisible and bidi characters encoded
+                sb.append(Uri.encode(decoded.substring(i, i + len)));
+            } else {
+                sb.append(decoded, i, i + len);
+            }
+            i += len;
+        }
+        return sb.toString();
     }
 
 }

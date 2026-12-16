@@ -24,9 +24,10 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -41,7 +42,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.Emoji;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -49,6 +49,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.LaunchActivity;
 
 public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
@@ -61,7 +62,7 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
     private final Drawable headerShadowDrawable;
     protected LinearLayoutManager layoutManager;
     protected RecyclerListView recyclerListView;
-    protected ActionBar actionBar;
+    public ActionBar actionBar;
     boolean wasDrawn;
     protected int contentHeight;
     private BaseFragment baseFragment;
@@ -71,7 +72,7 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
     public NestedSizeNotifierLayout nestedSizeNotifierLayout;
 
     public float topPadding = 0.4f;
-    boolean showShadow = true;
+    protected boolean showShadow = true;
     private float shadowAlpha = 1f;
 
     private boolean showHandle = false;
@@ -94,35 +95,135 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
      */
     protected boolean takeTranslationIntoAccount = false;
 
-    public BottomSheetWithRecyclerListView(BaseFragment fragment, boolean needFocus, boolean hasFixedSize) {
-        this(fragment, needFocus, hasFixedSize, false, fragment == null ? null : fragment.getResourceProvider());
+    public BottomSheetWithRecyclerListView(
+        BaseFragment fragment,
+        boolean needFocus,
+        boolean hasFixedSize
+    ) {
+        this(fragment.getParentActivity(), fragment, new Params.Builder()
+            .needFocus(needFocus)
+            .hasFixedSize(hasFixedSize)
+            .resourcesProvider(fragment.getResourceProvider())
+            .build());
     }
 
-    public BottomSheetWithRecyclerListView(BaseFragment fragment, boolean needFocus, boolean hasFixedSize, boolean useNested, Theme.ResourcesProvider resourcesProvider) {
-        this(fragment.getParentActivity(), fragment, needFocus, hasFixedSize, useNested, resourcesProvider);
+    public BottomSheetWithRecyclerListView(
+        BaseFragment fragment,
+        boolean needFocus,
+        boolean hasFixedSize,
+        boolean useNested,
+        Theme.ResourcesProvider resourcesProvider
+    ) {
+        this(fragment.getParentActivity(), fragment, new Params.Builder()
+            .needFocus(needFocus)
+            .hasFixedSize(hasFixedSize)
+            .useNested(useNested)
+            .resourcesProvider(resourcesProvider)
+            .build());
     }
 
-    public BottomSheetWithRecyclerListView(BaseFragment fragment, boolean needFocus, boolean hasFixedSize, ActionBarType actionBarType) {
-        this(fragment.getParentActivity(), fragment, needFocus, hasFixedSize, false, actionBarType, fragment.getResourceProvider());
+    public BottomSheetWithRecyclerListView(
+        BaseFragment fragment,
+        boolean needFocus,
+        boolean hasFixedSize,
+        ActionBarType actionBarType
+    ) {
+        this(fragment.getParentActivity(), fragment, new Params.Builder()
+            .needFocus(needFocus)
+            .hasFixedSize(hasFixedSize)
+            .actionBarType(actionBarType)
+            .resourcesProvider(fragment.getResourceProvider())
+            .build());
     }
 
-    public BottomSheetWithRecyclerListView(Context context, BaseFragment fragment, boolean needFocus, boolean hasFixedSize, boolean useNested, Theme.ResourcesProvider resourcesProvider) {
-        this(context, fragment, needFocus, hasFixedSize, useNested, ActionBarType.FADING, resourcesProvider);
+    public BottomSheetWithRecyclerListView(
+        Context context,
+        BaseFragment fragment,
+        boolean needFocus,
+        boolean hasFixedSize,
+        boolean useNested,
+        Theme.ResourcesProvider resourcesProvider
+    ) {
+        this(context, fragment, new Params.Builder()
+            .needFocus(needFocus)
+            .hasFixedSize(hasFixedSize)
+            .useNested(useNested)
+            .resourcesProvider(resourcesProvider)
+            .build());
     }
 
     @SuppressLint("AppCompatCustomView")
-    public BottomSheetWithRecyclerListView(Context context, BaseFragment fragment, boolean needFocus, boolean hasFixedSize, boolean useNested, ActionBarType actionBarType, Theme.ResourcesProvider resourcesProvider) {
-        this(context, fragment, needFocus, hasFixedSize, useNested, false, actionBarType, resourcesProvider);
-    }
-
-    EditTextEmoji editTextEmoji;
-    public void setEditTextEmoji(EditTextEmoji editTextEmoji) {
-        this.editTextEmoji = editTextEmoji;
+    public BottomSheetWithRecyclerListView(
+        Context context,
+        BaseFragment fragment,
+        boolean needFocus,
+        boolean hasFixedSize,
+        boolean useNested,
+        ActionBarType actionBarType,
+        Theme.ResourcesProvider resourcesProvider
+    ) {
+        this(context, fragment, new Params.Builder()
+            .needFocus(needFocus)
+            .hasFixedSize(hasFixedSize)
+            .useNested(useNested)
+            .actionBarType(actionBarType)
+            .resourcesProvider(resourcesProvider)
+            .build());
     }
 
     @SuppressLint("AppCompatCustomView")
-    public BottomSheetWithRecyclerListView(Context context, BaseFragment fragment, boolean needFocus, boolean hasFixedSize, boolean useNested, boolean stackFromEnd, ActionBarType actionBarType, Theme.ResourcesProvider resourcesProvider) {
-        super(context, needFocus, resourcesProvider);
+    public BottomSheetWithRecyclerListView(
+        Context context,
+        BaseFragment fragment,
+        boolean needFocus,
+        boolean hasFixedSize,
+        boolean useNested,
+        boolean stackFromEnd,
+        ActionBarType actionBarType,
+        Theme.ResourcesProvider resourcesProvider
+    ) {
+        this(context, fragment, new Params.Builder()
+            .needFocus(needFocus)
+            .hasFixedSize(hasFixedSize)
+            .useNested(useNested)
+            .stackFromEnd(stackFromEnd)
+            .actionBarType(actionBarType)
+            .resourcesProvider(resourcesProvider)
+            .build()
+        );
+    }
+
+    @SuppressLint("AppCompatCustomView")
+    public BottomSheetWithRecyclerListView(
+        Context context,
+        BaseFragment fragment,
+        boolean needFocus,
+        boolean edgeToEdge,
+        boolean hasFixedSize,
+        boolean useNested,
+        boolean stackFromEnd,
+        ActionBarType actionBarType,
+        Theme.ResourcesProvider resourcesProvider
+    ) {
+        this(context, fragment, new Params.Builder()
+            .needFocus(needFocus)
+            .edgeToEdge(edgeToEdge ? EdgeToEdge.V1 : EdgeToEdge.NONE)
+            .hasFixedSize(hasFixedSize)
+            .useNested(useNested)
+            .stackFromEnd(stackFromEnd)
+            .actionBarType(actionBarType)
+            .resourcesProvider(resourcesProvider)
+            .build());
+    }
+
+    @SuppressLint("AppCompatCustomView")
+    public BottomSheetWithRecyclerListView(Context context, BaseFragment fragment, Params params) {
+        super(context, params.needFocus, params.edgeToEdge, params.resourcesProvider);
+        final boolean hasFixedSize = params.hasFixedSize;
+        final boolean useNested = params.useNested;
+        final boolean stackFromEnd = params.stackFromEnd;
+        final ActionBarType actionBarType = params.actionBarType;
+
         this.baseFragment = fragment;
         this.hasFixedSize = hasFixedSize;
         this.stackFromEnd = stackFromEnd;
@@ -169,7 +270,7 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
                 }
             };
         } else {
-             containerView = new SizeNotifierFrameLayout(context) {
+            containerView = new SizeNotifierFrameLayout(context) {
                  private boolean ignoreLayout = false;
 
                  @Override
@@ -342,19 +443,28 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
                  }
             };
         }
-        recyclerListView = new RecyclerListView(context, resourcesProvider) {
+        recyclerListView = createRecyclerView(context);
+        layoutManager = new LinearLayoutManager(context) {
             @Override
-            protected void onLayout(boolean changed, int l, int t, int r, int b) {
-                applyScrolledPosition();
-                super.onLayout(changed, l, t, r, b);
+            public void scrollToPositionWithOffset(int position, int offset) {
+                super.scrollToPositionWithOffset(position, offset);
             }
 
             @Override
-            protected boolean canHighlightChildAt(View child, float x, float y) {
-                return BottomSheetWithRecyclerListView.this.canHighlightChildAt(child, x, y);
+            public void scrollToPosition(int position) {
+                super.scrollToPosition(position);
+            }
+
+            @Override
+            public void scrollToPositionWithOffset(int position, int offset, boolean bottom) {
+                super.scrollToPositionWithOffset(position, offset, bottom);
+            }
+
+            @Override
+            public void smoothScrollToPosition(RecyclerView recyclerView, RecyclerView.State state, int position) {
+                super.smoothScrollToPosition(recyclerView, state, position);
             }
         };
-        layoutManager = new LinearLayoutManager(context);
         if (stackFromEnd) {
             layoutManager.setStackFromEnd(true);
         }
@@ -395,11 +505,11 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
                     return super.dispatchTouchEvent(ev);
                 }
             };
-            actionBar.setBackgroundColor(getThemedColor(Theme.key_dialogBackground));
-            actionBar.setTitleColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-            actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_actionBarActionModeDefaultSelector), false);
+            ThemeBind.backgroundColor(actionBar, Theme.key_dialogBackground, resourcesProvider);
+            ThemeBind.actionBarTitleColor(actionBar, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+            ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_actionBarActionModeDefaultSelector, resourcesProvider, false);
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-            actionBar.setItemsColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), false);
+            ThemeBind.actionBarItemsColor(actionBar, Theme.key_actionBarActionModeDefaultIcon, resourcesProvider, false);
 
             actionBar.setCastShadows(true);
             actionBar.setTitle(getTitle());
@@ -445,6 +555,26 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
     }
 
     public boolean reverseLayout;
+
+    protected RecyclerListView createRecyclerView(Context context) {
+        return new RecyclerListView(context, resourcesProvider) {
+            @Override
+            protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                applyScrolledPosition();
+                super.onLayout(changed, l, t, r, b);
+            }
+
+            @Override
+            protected boolean canHighlightChildAt(View child, float x, float y) {
+                return BottomSheetWithRecyclerListView.this.canHighlightChildAt(child, x, y);
+            }
+        };
+    }
+
+    EditTextEmoji editTextEmoji;
+    public void setEditTextEmoji(EditTextEmoji editTextEmoji) {
+        this.editTextEmoji = editTextEmoji;
+    }
 
     private class PaddingView extends View {
 
@@ -570,7 +700,7 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
             }
             wasDrawn = true;
         } else if (actionBarType == ActionBarType.SLIDING) {
-            if ((int) (255 * shadowAlpha) != 0) {
+            if ((int) (255 * shadowAlpha) != 0 && showShadow) {
                 headerShadowDrawable.setBounds(backgroundPaddingLeft, actionBar.getBottom() + (int) actionBar.getTranslationY(), parentView.getMeasuredWidth() - backgroundPaddingLeft, actionBar.getBottom() + (int) actionBar.getTranslationY() + headerShadowDrawable.getIntrinsicHeight());
                 headerShadowDrawable.setAlpha((int) (255 * shadowAlpha));
                 headerShadowDrawable.draw(canvas);
@@ -582,10 +712,13 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
         }
     }
 
+    protected int additionalTitleX;
+
     protected int getActionBarProgressHeight() {
         return dp(56);
     }
 
+    protected boolean centerTitle;
     private boolean restore;
     protected void preDrawInternal(Canvas canvas, View parent) {
         restore = false;
@@ -605,7 +738,7 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
                 final RecyclerView.ViewHolder holder = recyclerListView.findViewHolderForAdapterPosition(0);
                 top = -dp(16);
                 if (holder != null) {
-                    top = holder.itemView.getBottom() - AndroidUtilities.dp(16);
+                    top = holder.itemView.getBottom() - dp(16);
                     if (takeTranslationIntoAccount) {
                         top += (int) holder.itemView.getTranslationY();
                     }
@@ -616,6 +749,8 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
             if (showHandle && handleOffset) {
                 top -= dp(actionBarType == ActionBarType.SLIDING ? 8 : 16);
             }
+            lastTop = top;
+            onSheetTop(top);
 
             float handleAlpha = 1.0f;
             float progressToFullView = 0.0f;
@@ -638,11 +773,15 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
                 shadowAlpha = t;
                 handleAlpha = AndroidUtilities.lerp(1.0f, 0.5f, t);
                 actionBar.backButtonImageView.setAlpha(t);
+                onActionBarAlpha(t);
                 actionBar.backButtonImageView.setScaleX(t);
                 actionBar.backButtonImageView.setPivotY(actionBar.backButtonImageView.getMeasuredHeight() / 2f);
                 actionBar.backButtonImageView.setScaleY(t);
                 SimpleTextView titleTextView = actionBar.getTitleTextView();
-                titleTextView.setTranslationX(AndroidUtilities.lerp(dp(21) - titleTextView.getLeft(), 0.0f, t));
+                titleTextView.setTranslationX(AndroidUtilities.lerp(dp(21) - titleTextView.getLeft(), 0.0f, t) + additionalTitleX);
+                if (centerTitle) {
+                    titleTextView.setTranslationX((actionBar.getMeasuredWidth() - titleTextView.getTextWidth()) / 2f - titleTextView.getLeft());
+                }
                 actionBar.setTranslationY(actionBarY);
                 top -= AndroidUtilities.lerp(0, headerTotalHeight - headerHeight - headerPaddingTop - headerPaddingBottom + dp(13), t);
                 actionBar.getBackground().setBounds(0, AndroidUtilities.lerp(actionBar.getHeight(), 0, t), actionBar.getWidth(), actionBar.getHeight());
@@ -666,6 +805,7 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
                 } else {
                     shadowDrawable.setBounds(-AndroidUtilities.dp(6), top, parent.getMeasuredWidth() + AndroidUtilities.dp(6), parent.getMeasuredHeight());
                 }
+                checkBackDrawableInsets();
                 shadowDrawable.draw(canvas);
 
                 if (showHandle && handleAlpha > 0) {
@@ -681,6 +821,32 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
 
             onPreDraw(canvas, top, progressToFullView);
         }
+    }
+
+    private void checkBackDrawableInsets() {
+        if (backDrawable == null || containerView == null || shadowDrawable == null || !shouldDrawBackground() || hasFixedSize) {
+            return;
+        }
+
+        final Rect sBounds = shadowDrawable.getBounds();
+        if (containerView.getMeasuredWidth() >= container.getMeasuredWidth()) {
+            backDrawable.setBackgroundInsets(0, 0, 0, containerView.getMeasuredHeight() - sBounds.top - dp(30) - (int) containerView.getTranslationY());
+        } else {
+            backDrawable.setBackgroundInsets(0, 0, 0, 0);
+        }
+    }
+
+    protected void onActionBarAlpha(float alpha) {}
+
+    @Override
+    protected void onContainerViewTranslation() {
+        onSheetTop(lastTop);
+        checkBackDrawableInsets();
+    }
+
+    private float lastTop;
+    public void onSheetTop(float top) {
+
     }
 
     protected boolean shouldDrawBackground() {
@@ -740,11 +906,11 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
 
     private void updateStatusBar() {
         if (attachedFragment != null) {
-            LaunchActivity.instance.checkSystemBarColors(true, true, true, false);
+            LaunchActivity.instance.checkSystemBarColors(true, true, true);
         } else if (actionBar != null && actionBar.getTag() != null) {
-            AndroidUtilities.setLightStatusBar(getWindow(), isLightStatusBar());
+            AndroidUtilities.setLightStatusBar(this, isLightStatusBar());
         } else if (baseFragment != null) {
-            AndroidUtilities.setLightStatusBar(getWindow(), baseFragment.isLightStatusBar());
+            AndroidUtilities.setLightStatusBar(this, baseFragment.isLightStatusBar());
         }
     }
 
@@ -755,7 +921,15 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
     }
 
     public void updateTitleAnimated() {
+        updateTitleAnimated(true);
+    }
+
+    public void updateTitleAnimated(boolean checkEquals) {
         if (actionBar != null) {
+            CharSequence title = getTitle();
+            if (checkEquals && TextUtils.equals(title, actionBar.getTitle())) {
+                return;
+            }
             actionBar.setTitleAnimated(getTitle(), false, 350, CubicBezierInterpolator.EASE_OUT_QUINT);
         }
     }
@@ -780,7 +954,7 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
             for (int i = 0; i < recyclerListView.getChildCount(); i++) {
                 View child = recyclerListView.getChildAt(i);
                 int childPosition = recyclerListView.getChildAdapterPosition(child);
-                if (childPosition > 0 && child.getTop() < top) {
+                if (childPosition >= 0 && child.getTop() < top) {
                     view = child;
                     position = childPosition;
                     top = child.getTop();
@@ -801,15 +975,90 @@ public abstract class BottomSheetWithRecyclerListView extends BottomSheet {
     public void applyScrolledPosition(boolean ignorePaddingView) {
         if (recyclerListView != null && recyclerListView.getLayoutManager() != null && savedScrollPosition >= 0) {
             int offset = savedScrollOffset - containerView.getTop() - recyclerListView.getPaddingTop();
-            RecyclerView.ViewHolder paddingViewHolder = recyclerListView.findViewHolderForAdapterPosition(0);
-            if (ignorePaddingView && paddingViewHolder != null) {
-                View view = paddingViewHolder.itemView;
-                offset -= Math.max(view.getBottom() - recyclerListView.getPaddingTop(), 0);
-            }
+//            RecyclerView.ViewHolder paddingViewHolder = recyclerListView.findViewHolderForAdapterPosition(0);
+//            if (ignorePaddingView && paddingViewHolder != null) {
+//                View view = paddingViewHolder.itemView;
+//                offset -= Math.max(view.getBottom() - recyclerListView.getPaddingTop(), 0);
+//            }
             if (recyclerListView.getLayoutManager() instanceof LinearLayoutManager) {
                 ((LinearLayoutManager) recyclerListView.getLayoutManager()).scrollToPositionWithOffset(savedScrollPosition, offset);
             }
             savedScrollPosition = -1;
+        }
+    }
+
+
+
+
+
+    public static final class Params {
+
+        public final boolean needFocus;
+        public final EdgeToEdge edgeToEdge;
+        public final boolean hasFixedSize;
+        public final boolean useNested;
+        public final boolean stackFromEnd;
+        public final ActionBarType actionBarType;
+        public final Theme.ResourcesProvider resourcesProvider;
+
+        private Params(Builder builder) {
+            needFocus = builder.needFocus;
+            edgeToEdge = builder.edgeToEdge;
+            hasFixedSize = builder.hasFixedSize;
+            useNested = builder.useNested;
+            stackFromEnd = builder.stackFromEnd;
+            actionBarType = builder.actionBarType;
+            resourcesProvider = builder.resourcesProvider;
+        }
+
+        public static final class Builder {
+
+            private boolean needFocus;
+            private BottomSheet.EdgeToEdge edgeToEdge = EdgeToEdge.NONE;
+            private boolean hasFixedSize;
+            private boolean useNested;
+            private boolean stackFromEnd;
+            private ActionBarType actionBarType = ActionBarType.FADING;
+            private Theme.ResourcesProvider resourcesProvider;
+
+            public Builder needFocus(boolean needFocus) {
+                this.needFocus = needFocus;
+                return this;
+            }
+
+            public Builder edgeToEdge(EdgeToEdge edgeToEdge) {
+                this.edgeToEdge = edgeToEdge;
+                return this;
+            }
+
+            public Builder hasFixedSize(boolean hasFixedSize) {
+                this.hasFixedSize = hasFixedSize;
+                return this;
+            }
+
+            public Builder useNested(boolean useNested) {
+                this.useNested = useNested;
+                return this;
+            }
+
+            public Builder stackFromEnd(boolean stackFromEnd) {
+                this.stackFromEnd = stackFromEnd;
+                return this;
+            }
+
+            public Builder actionBarType(ActionBarType actionBarType) {
+                this.actionBarType = actionBarType;
+                return this;
+            }
+
+            public Builder resourcesProvider(Theme.ResourcesProvider resourcesProvider) {
+                this.resourcesProvider = resourcesProvider;
+                return this;
+            }
+
+            public Params build() {
+                return new Params(this);
+            }
         }
     }
 }

@@ -57,12 +57,14 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.telegram.utils.wallpaper.WallpaperFiles;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
@@ -87,8 +89,10 @@ import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.EmojiThemes;
+import org.telegram.ui.ActionBar.MessageDrawable;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeColors;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.HeaderCell;
@@ -120,6 +124,7 @@ import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.HashSet;
 
 public class ChannelColorActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
@@ -148,7 +153,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
             }
         }
         if (currentReplyEmoji != selectedReplyEmoji) {
-            lvl = Math.max(lvl, getMessagesController().channelBgIconLevelMin);
+            lvl = Math.max(lvl, getMessagesController().config.channelBgIconLevelMin.get());
         }
         if (currentProfileColor != selectedProfileColor) {
             MessagesController.PeerColors peerColors = getMessagesController().profilePeerColors;
@@ -170,19 +175,19 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
     }
 
     protected int getProfileIconLevelMin() {
-        return getMessagesController().channelProfileIconLevelMin;
+        return getMessagesController().config.channelProfileIconLevelMin.get();
     }
 
     protected int getCustomWallpaperLevelMin() {
-        return getMessagesController().channelCustomWallpaperLevelMin;
+        return getMessagesController().config.channelCustomWallpaperLevelMin.get();
     }
 
     protected int getWallpaperLevelMin() {
-        return getMessagesController().channelWallpaperLevelMin;
+        return getMessagesController().config.channelWallpaperLevelMin.get();
     }
 
     protected int getEmojiStatusLevelMin() {
-        return getMessagesController().channelEmojiStatusLevelMin;
+        return getMessagesController().config.channelEmojiStatusLevelMin.get();
     }
 
     protected int getEmojiStickersLevelMin() {
@@ -267,16 +272,16 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         public void toggle() {
             isDark = !isDark;
             updateThemeColors();
-            updateColors();
+            updateColors(false);
         }
     }
 
     @Override
     public boolean onFragmentCreate() {
         getMediaDataController().loadRestrictedStatusEmojis();
-        getNotificationCenter().addObserver(this, NotificationCenter.boostByChannelCreated);
-        getNotificationCenter().addObserver(this, NotificationCenter.chatWasBoostedByUser);
-        getNotificationCenter().addObserver(this, NotificationCenter.dialogDeleted);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.boostByChannelCreated);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.chatWasBoostedByUser);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
         return super.onFragmentCreate();
     }
 
@@ -312,10 +317,10 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         });
 
         resourceProvider = new ThemeDelegate();
-        msgInDrawable = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, false, false, resourceProvider);
-        msgInDrawableSelected = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, false, true, resourceProvider);
-        msgOutDrawable = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, true, false, resourceProvider);
-        msgOutDrawableSelected = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, true, true, resourceProvider);
+        msgInDrawable = new MessageDrawable(MessageDrawable.TYPE_TEXT, false, false, resourceProvider);
+        msgInDrawableSelected = new MessageDrawable(MessageDrawable.TYPE_TEXT, false, true, resourceProvider);
+        msgOutDrawable = new MessageDrawable(MessageDrawable.TYPE_TEXT, true, false, resourceProvider);
+        msgOutDrawableSelected = new MessageDrawable(MessageDrawable.TYPE_TEXT, true, true, resourceProvider);
     }
 
     @Override
@@ -359,9 +364,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
             }
         }
 
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setTitle(LocaleController.getString(R.string.ChannelColorTitle2));
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        final ActionBar.ActionBarMenuOnItemClick onItemClick = new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -374,9 +377,12 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                     toggleTheme();
                 }
             }
-        });
+        };
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setTitle(LocaleController.getString(R.string.ChannelColorTitle2));
+        actionBar.setActionBarMenuOnItemClick(onItemClick);
 
-        sunDrawable = new RLottieDrawable(R.raw.sun, "" + R.raw.sun, dp(28), dp(28), true, null);
+        sunDrawable = new RLottieDrawable(R.raw.sun_outline, dp(28), dp(28), true, null);
         sunDrawable.setPlayInDirectionOfCustomEndFrame(true);
         if (!isDark) {
             sunDrawable.setCustomEndFrame(0);
@@ -387,10 +393,10 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         }
         sunDrawable.beginApplyLayerColors();
         int color = Theme.getColor(Theme.key_chats_menuName, resourceProvider);
-        sunDrawable.setLayerColor("Sunny.**", color);
-        sunDrawable.setLayerColor("Path 6.**", color);
-        sunDrawable.setLayerColor("Path.**", color);
-        sunDrawable.setLayerColor("Path 5.**", color);
+        sunDrawable.setLayerColor("Sunny", color);
+        sunDrawable.setLayerColor("Path 6", color);
+        sunDrawable.setLayerColor("Path", color);
+        sunDrawable.setLayerColor("Path 5", color);
         dayNightItem = actionBar.createMenu().addItem(1, sunDrawable);
 
         FrameLayout contentView = new FrameLayout(context);
@@ -400,7 +406,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         listView.setAdapter(adapter = new Adapter());
         layoutManager = new GridLayoutManager(context, 3);
         listView.setLayoutManager(new LinearLayoutManager(context));
-        listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(listView, Theme.key_windowBackgroundGray, getResourceProvider());
         contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, 0, 0, 68));
         listView.setOnItemClickListener((view, position) -> {
             if (view instanceof EmojiCell) {
@@ -467,6 +473,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                     }
                     updateButton(true);
                     ((EmojiCell) view).setEmoji(documentId, gift != null, true);
+                    updateColors(true);
                 }, selectedStatusEmoji instanceof TLRPC.TL_emojiStatusCollectible ? Theme.getColor(Theme.key_windowBackgroundWhiteBlueIcon, resourceProvider) : cell.getColor());
             } else if (position == removeProfileColorRow) {
                 selectedProfileColor = -1;
@@ -477,6 +484,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                 updateProfilePreview(true);
                 updateButton(true);
                 updateRows();
+                updateColors(true);
             } else if (position == wallpaperRow) {
                 ChatThemeBottomSheet.openGalleryForBackground(getParentActivity(), this, dialogId, resourceProvider, wallpaper -> {
                     this.currentWallpaper = wallpaper;
@@ -497,7 +505,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                             ((ChannelColorActivity.ThemeDelegate) resourceProvider).toggle();
                         }
                         setForceDark(isDark(), false);
-                        updateColors();
+                        updateColors(false);
                     }
 
                     @Override
@@ -514,13 +522,13 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         itemAnimator.setSupportsChangeAnimations(false);
         listView.setItemAnimator(itemAnimator);
 
-        button = new ButtonWithCounterView(context, resourceProvider);
+        button = new ButtonWithCounterView(context, resourceProvider).setRound();
         button.setText(LocaleController.getString(R.string.ApplyChanges), false);
         button.setOnClickListener(v -> buttonClick());
         updateButton(false);
 
         buttonContainer = new FrameLayout(context);
-        buttonContainer.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(buttonContainer, Theme.key_windowBackgroundGray, getResourceProvider());
         buttonContainer.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 10, 10, 10, 10));
         contentView.addView(buttonContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 68, Gravity.BOTTOM));
 
@@ -545,12 +553,12 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
     }
 
     @Override
-    public boolean onBackPressed() {
+    public boolean onBackPressed(boolean invoked) {
         if (currentLevel >= minLevelRequired() && hasUnsavedChanged()) {
-            showUnsavedAlert();
+            if (invoked) showUnsavedAlert();
             return false;
         }
-        return super.onBackPressed();
+        return super.onBackPressed(invoked);
     }
 
     @Override
@@ -790,7 +798,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                     lvl = peerColor.getLvl(isGroup);
                 }
             }
-            if (currentReplyEmoji != selectedReplyEmoji && getMessagesController().channelBgIconLevelMin > currentLevel) {
+            if (currentReplyEmoji != selectedReplyEmoji && getMessagesController().config.channelBgIconLevelMin.get() > currentLevel) {
                 type = LimitReachedBottomSheet.TYPE_BOOSTS_FOR_REPLY_ICON;
             }
             if (currentProfileEmoji != selectedProfileEmoji && getProfileIconLevelMin() > currentLevel) {
@@ -847,7 +855,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                 })
                 .create();
         showDialog(alertDialog);
-        ((TextView) alertDialog.getButton(DialogInterface.BUTTON_NEGATIVE)).setTextColor(getThemedColor(Theme.key_text_RedBold));
+        ThemeBind.textColor((TextView) alertDialog.getButton(DialogInterface.BUTTON_NEGATIVE), Theme.key_text_RedBold, getResourceProvider());
     }
 
     private SelectAnimatedEmojiDialog.SelectAnimatedEmojiDialogWindow selectAnimatedEmojiDialog;
@@ -946,6 +954,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
     protected int wallpaperHintRow;
 
     protected int profilePreviewRow;
+    protected int emptyRow;
     protected int profileColorGridRow;
     protected int profileEmojiRow;
     protected int profileHintRow;
@@ -1101,15 +1110,6 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                 });
                 listCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                 view = listCell;
-//                PeerColorActivity.PeerColorGrid gridCell = new PeerColorActivity.PeerColorGrid(getContext(), PeerColorActivity.PAGE_NAME, currentAccount, resourceProvider);
-//                gridCell.setOnColorClick(color -> {
-//                    selectedReplyColor = color;
-//                    updateButton(true);
-//                    updateMessagesPreview(true);
-//                    updateProfilePreview(true);
-//                });
-//                gridCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
-//                view = gridCell;
             } else if (viewType == VIEW_TYPE_COLOR_PROFILE_GRID) {
                 PeerColorActivity.PeerColorGrid gridCell = new PeerColorActivity.PeerColorGrid(getContext(), PeerColorActivity.PAGE_PROFILE, currentAccount, resourceProvider);
                 gridCell.setDivider(false);
@@ -1120,11 +1120,14 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                     }
                     updateButton(true);
                     updateProfilePreview(true);
+                    updateColors(true);
                 });
                 gridCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
                 view = gridCell;
             } else if (viewType == VIEW_TYPE_PROFILE_PREVIEW) {
                 view = new ProfilePreview(getContext());
+                if (isGroup) {
+                }
             } else if (viewType == VIEW_TYPE_HEADER) {
                 HeaderCell headerCell = new HeaderCell(getContext(), resourceProvider);
                 headerCell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
@@ -1165,8 +1168,8 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                     if (position == replyEmojiRow) {
                         emojiCell.setAdaptiveEmojiColor(currentAccount, selectedReplyColor, true);
                         emojiCell.setText(LocaleController.getString(R.string.ChannelReplyLogo));
-                        if (currentLevel < getMessagesController().channelBgIconLevelMin) {
-                            emojiCell.setLockLevel(getMessagesController().channelBgIconLevelMin);
+                        if (currentLevel < getMessagesController().config.channelBgIconLevelMin.get()) {
+                            emojiCell.setLockLevel(getMessagesController().config.channelBgIconLevelMin.get());
                         } else {
                             emojiCell.setLockLevel(0);
                         }
@@ -1218,7 +1221,10 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                 case VIEW_TYPE_SHADOW:
                     TextInfoPrivacyCell infoCell = (TextInfoPrivacyCell) holder.itemView;
                     infoCell.setFixedSize(0);
-                    if (position == replyHintRow) {
+                    if (position == emptyRow) {
+                        infoCell.setFixedSize(12);
+                        infoCell.setText("");
+                    } else if (position == replyHintRow) {
                         infoCell.setText(LocaleController.getString(R.string.ChannelReplyInfo));
                     } else if (position == wallpaperHintRow) {
                         infoCell.setText(LocaleController.getString(getWallpaper2InfoStrRes()));
@@ -1367,6 +1373,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
             }
             ((ProfilePreview) profilePreview).setEmojiStatus(selectedStatusEmoji, animated);
             ((ProfilePreview) profilePreview).profileView.overrideAvatarColor(selectedReplyColor);
+            ((ProfilePreview) profilePreview).updateColors();
         }
         if (colorPicker instanceof PeerColorActivity.PeerColorGrid) {
             ((PeerColorActivity.PeerColorGrid) colorPicker).setSelected(selectedProfileColor, animated);
@@ -1448,7 +1455,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         return false;
     }
 
-    protected class ProfilePreview extends FrameLayout {
+    protected class ProfilePreview extends FrameLayout implements Theme.Colorable {
         public final PeerColorActivity.ColoredActionBar backgroundView;
         public final PeerColorActivity.ProfilePreview profileView;
         public SimpleTextView title;
@@ -1467,8 +1474,8 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
             backgroundView = new PeerColorActivity.ColoredActionBar(getContext(), resourceProvider);
             backgroundView.setProgressToGradient(1f);
             backgroundView.ignoreMeasure = true;
-            addView(backgroundView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, isGroup ? 320 : 260, Gravity.FILL));
-            profileView = new PeerColorActivity.ProfilePreview(getContext(), currentAccount, dialogId, resourceProvider){
+            addView(backgroundView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
+            profileView = new PeerColorActivity.ProfilePreview(getContext(), currentAccount, dialogId, resourceProvider) {
                 @Override
                 public void setColor(int colorId, boolean animated) {
                     super.setColor(colorId, animated);
@@ -1477,7 +1484,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                     }
                 }
             };
-            addView(profileView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 230, Gravity.BOTTOM, 0, 0, 0, isGroup ? 24: 0));
+            addView(profileView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, isGroup ? 230 : 190, Gravity.BOTTOM, 0, 0, 0, isGroup ? 24 : 0));
 
             if (needBoostInfoSection()) {
                 title = new SimpleTextView(getContext());
@@ -1498,13 +1505,25 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                 textInfo1.setTextColor(profileView.subtitleView.getTextColor());
                 textInfo2 = new TextView(context);
                 textInfo2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-                textInfo2.setTextColor(Color.WHITE);
+                textInfo2.setTextColor(isGroup && selectedProfileColor == -1 ? getThemedColor(Theme.key_actionBarDefaultTitle) : Color.WHITE);
                 textInfo1.setText(AndroidUtilities.replaceTags(LocaleController.formatPluralString("BoostingGroupBoostCount", boostsStatus != null ? boostsStatus.boosts : 0)));
                 textInfo2.setText(LocaleController.getString(R.string.BoostingGroupBoostWhatAreBoosts));
                 infoLayout.addView(textInfo1);
                 infoLayout.addView(textInfo2, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 3,0,0,0));
                 addView(infoLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
             }
+        }
+
+        @Override
+        public void updateColors() {
+            if (title != null) {
+                title.setTextColor(isGroup && selectedProfileColor != -1 ? 0xFFFFFFFF : getThemedColor(Theme.key_actionBarDefaultTitle));
+                textInfo2.setTextColor(isGroup && selectedProfileColor == -1 ? getThemedColor(Theme.key_actionBarDefaultTitle) : Color.WHITE);
+            }
+        }
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_actionBarDefaultTitle);
         }
 
         public void setColor(int colorId, boolean animated) {
@@ -1525,7 +1544,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         }
     }
 
-    private static class EmojiCell extends FrameLayout {
+    private static class EmojiCell extends FrameLayout implements Theme.Colorable {
 
         private SimpleTextView textView;
         private Text offText;
@@ -1537,11 +1556,9 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
 
             this.resourcesProvider = resourcesProvider;
 
-            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
-
             textView = new SimpleTextView(context);
             textView.setTextSize(16);
-            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
             addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.FILL_HORIZONTAL, 23, 0, 48, 0));
 
             imageDrawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(this, false, dp(24), AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW_STATIC);
@@ -1623,8 +1640,11 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
             imageDrawable.setParticles(isCollectible, animated);
         }
 
+        @Override
         public void updateColors() {
-            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            if (textView != null) {
+                textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            }
         }
 
         public void updateImageBounds() {
@@ -1680,7 +1700,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         }
     }
 
-    public static class ThemeChooser extends FrameLayout {
+    public static class ThemeChooser extends FrameLayout implements Theme.Colorable {
 
         private final int currentAccount;
         private final Theme.ResourcesProvider resourcesProvider;
@@ -1826,7 +1846,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                     }
                     ChatThemeBottomSheet.ChatThemeItem newItem = items.get(position);
                     view.setEnabled(true);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_dialogBackgroundGray));
+                    ThemeBind.backgroundColor(view, Theme.key_dialogBackgroundGray);
                     view.setItem(newItem, false);
                     view.setSelected(newItem.isSelected, false);
                     view.setFallbackWallpaper(newItem.chatTheme.showAsRemovedStub ? null : fallbackWallpaper);
@@ -1892,16 +1912,30 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
             updateState(false);
         }
 
+        // also called on every theme frame (Theme.Colorable): the previews are rebound only when the dark flag changed
+        @Override
         public void updateColors() {
             final boolean isDark = isDark();
+            boolean changed = false;
             for (int i = 0; i < items.size(); ++i) {
                 ChatThemeBottomSheet.ChatThemeItem item = items.get(i);
-                item.themeIndex = isDark ? 1 : 0;
+                final int themeIndex = isDark ? 1 : 0;
+                if (item.themeIndex != themeIndex) {
+                    item.themeIndex = themeIndex;
+                    changed = true;
+                }
+            }
+            if (listView == null) {
+                return;
             }
             AndroidUtilities.forEachViews(listView, view -> {
-                ((ThemeSmallPreviewView) view).setBackgroundColor(Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider));
+                if (view instanceof ThemeSmallPreviewView) {
+                    view.setBackgroundColor(Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider));
+                }
             });
-            adapter.notifyDataSetChanged();
+            if (changed && adapter != null) {
+                adapter.notifyDataSetChanged();
+            }
         }
 
         private void onDataLoaded(List<EmojiThemes> result) {
@@ -1976,7 +2010,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                                 String wallpaperLink = line.substring(4);
                                 Uri uri = Uri.parse(wallpaperLink);
                                 themeInfo.slug = uri.getQueryParameter("slug");
-                                themeInfo.pathToWallpaper = new File(ApplicationLoader.getFilesDirFixed(), Utilities.MD5(wallpaperLink) + ".wp").getAbsolutePath();
+                                themeInfo.pathToWallpaper = WallpaperFiles.themePicture(wallpaperLink).getAbsolutePath();
 
                                 String mode = uri.getQueryParameter("mode");
                                 if (mode != null) {
@@ -2136,17 +2170,51 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
         }
     }
 
-    public void updateColors() {
-        actionBar.setBackgroundColor(getThemedColor(Theme.key_actionBarDefault));
-        actionBar.setTitleColor(getThemedColor(Theme.key_actionBarDefaultTitle));
-        actionBar.setItemsColor(getThemedColor(Theme.key_actionBarDefaultIcon), false);
-        actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_actionBarDefaultSelector), false);
-        listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
-        adapter.notifyDataSetChanged();
-        AndroidUtilities.forEachViews(listView, this::updateColors);
-        buttonContainer.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
-        button.updateColors();
-        setNavigationBarColor(getNavigationBarColor());
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        try {
+            applyThemeColors();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    /** theme frames: the cheap part of {@link #updateColors(boolean)} (no rebinds, no new drawables); cells are Colorable / bound */
+    protected void applyThemeColors() {
+        applyActionBarThemeColors();
+        if (actionBar != null) {
+            actionBar.setBackgroundColor(getThemedColor(Theme.key_actionBarDefault));
+        }
+        if (listView != null) {
+            listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        }
+        if (buttonContainer != null) {
+            buttonContainer.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        }
+    }
+
+    protected final void applyActionBarThemeColors() {
+        if (actionBar == null) {
+            return;
+        }
+        actionBar.setTitleColor(isGroup && selectedProfileColor != -1 ? 0xFFFFFFFF : getThemedColor(Theme.key_actionBarDefaultTitle));
+        actionBar.setItemsColor(isGroup && selectedProfileColor != -1 ? 0xFFFFFFFF : getThemedColor(Theme.key_actionBarDefaultIcon), false);
+    }
+
+    public void updateColors(boolean onlyActionBar) {
+        applyActionBarThemeColors();
+        if (actionBar != null) {
+            actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_actionBarDefaultSelector), false);
+        }
+        if (!onlyActionBar) {
+            listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+            adapter.notifyDataSetChanged();
+            AndroidUtilities.forEachViews(listView, this::updateColors);
+            buttonContainer.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+            button.updateColors();
+            setNavigationBarColor(getNavigationBarColor());
+        }
     }
 
     public boolean hasUnsavedChanged() {
@@ -2162,22 +2230,22 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
 
     private void updateColors(View view) {
         if (view instanceof TextInfoPrivacyCell) {
-            ((TextInfoPrivacyCell) view).setBackground(Theme.getThemedDrawableByKey(getContext(), listView.getChildAdapterPosition(view) == statusHintRow ? R.drawable.greydivider_bottom : R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow, resourceProvider));
-        } else {
+            view.setBackground(Theme.getThemedDrawableByKey(getContext(), listView.getChildAdapterPosition(view) == statusHintRow ? R.drawable.greydivider_bottom : R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow, resourceProvider));
+        } else if (view instanceof EmojiCell || view instanceof TextCell || view instanceof PeerColorPicker || view instanceof ThemeChooser || view instanceof HeaderCell || view instanceof PeerColorActivity.PeerColorGrid) {
             view.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
-            if (view instanceof EmojiCell) {
-                ((EmojiCell) view).updateColors();
-            } else if (view instanceof TextCell) {
-                ((TextCell) view).updateColors();
-            } else if (view instanceof PeerColorPicker) {
-                ((PeerColorPicker) view).updateColors();
-            } else if (view instanceof ThemeChooser) {
-                ((ThemeChooser) view).updateColors();
-            }
+        }
+        if (view instanceof EmojiCell) {
+            ((EmojiCell) view).updateColors();
+        } else if (view instanceof TextCell) {
+            ((TextCell) view).updateColors();
+        } else if (view instanceof PeerColorPicker) {
+            ((PeerColorPicker) view).updateColors();
+        } else if (view instanceof ThemeChooser) {
+            ((ThemeChooser) view).updateColors();
         }
     }
 
-    private static class PeerColorPicker extends FrameLayout {
+    private static class PeerColorPicker extends FrameLayout implements Theme.Colorable {
         private final Theme.ResourcesProvider resourcesProvider;
         public final RecyclerListView listView;
         public final LinearLayoutManager layoutManager;
@@ -2221,7 +2289,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                 @Override
                 public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
                     ColorCell cell = (ColorCell) holder.itemView;
-                    cell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+                    ThemeBind.backgroundColor(cell, Theme.key_windowBackgroundWhite, resourcesProvider);
                     cell.setSelected(position == selectedPosition, false);
                     MessagesController.PeerColors peerColors = MessagesController.getInstance(currentAccount).peerColors;
                     if (peerColors != null && position >= 0 && position < peerColors.colors.size()) {
@@ -2273,6 +2341,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
             return 0;
         }
 
+        @Override
         public void updateColors() {
             final MessagesController.PeerColors peerColors = MessagesController.getInstance(currentAccount).peerColors;
             AndroidUtilities.forEachViews(listView, view -> {
@@ -2282,6 +2351,7 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                     if (peerColors != null && position >= 0 && position < peerColors.colors.size()) {
                         ((ColorCell) view).set(peerColors.colors.get(position));
                     }
+                    view.invalidate();
                 }
             });
         }
@@ -2399,13 +2469,13 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                 if (selectT > 0) {
                     backgroundPaint.setStrokeWidth(dpf2(2));
                     canvas.drawCircle(
-                        getMeasuredWidth() / 2f, getMeasuredHeight() / 2f,
-                        AndroidUtilities.lerp(
-                                dp(CIRCLE_RADIUS_DP) + backgroundPaint.getStrokeWidth() * .5f,
-                                dp(CIRCLE_RADIUS_DP) - backgroundPaint.getStrokeWidth() * 2f,
-                                selectT
-                        ),
-                        backgroundPaint
+                            getMeasuredWidth() / 2f, getMeasuredHeight() / 2f,
+                            AndroidUtilities.lerp(
+                                    dp(CIRCLE_RADIUS_DP) + backgroundPaint.getStrokeWidth() * .5f,
+                                    dp(CIRCLE_RADIUS_DP) - backgroundPaint.getStrokeWidth() * 2f,
+                                    selectT
+                            ),
+                            backgroundPaint
                     );
                 }
 
@@ -2510,7 +2580,8 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
                 updateThemeColors();
             }
             setForceDark(isDark, true);
-            updateColors();
+            updateColors(false);
+            Theme.invalidateTheme();
         });
     }
 
@@ -2537,8 +2608,8 @@ public class ChannelColorActivity extends BaseFragment implements NotificationCe
 
     private Theme.ResourcesProvider parentResourcesProvider;
     private final SparseIntArray currentColors = new SparseIntArray();
-    private final Theme.MessageDrawable msgInDrawable, msgInDrawableSelected;
-    private final Theme.MessageDrawable msgOutDrawable, msgOutDrawableSelected;
+    private final MessageDrawable msgInDrawable, msgInDrawableSelected;
+    private final MessageDrawable msgOutDrawable, msgOutDrawableSelected;
     private final Drawable msgOutCheckReadDrawable, msgOutHalfCheckDrawable;
     private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     {

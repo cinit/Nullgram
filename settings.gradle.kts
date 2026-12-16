@@ -27,7 +27,7 @@ pluginManagement {
 }
 
 dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         google()
         mavenCentral()
@@ -38,7 +38,8 @@ dependencyResolutionManagement {
 }
 
 plugins {
-    id("com.gradle.develocity") version "3.19.2"
+    id("com.gradle.develocity") version "4.6.1"
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
 develocity {
@@ -56,5 +57,9 @@ include(
     ":TMessagesProj",
     ":libs:tcp2ws",
     ":libs:pangu",
-    ":libs:ksp"
+    ":libs:ksp",
+    ":libs:jlatexmath",
+    ":libs:webrtc"
 )
+project(":libs:jlatexmath").projectDir = file("libs/jlatexmath/jlatexmath")
+

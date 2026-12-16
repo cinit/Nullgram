@@ -5,7 +5,6 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
 import android.text.Spannable;
@@ -13,8 +12,10 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
@@ -31,7 +32,6 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
-import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.VideoEditedInfo;
@@ -44,14 +44,14 @@ import org.telegram.ui.Business.QuickRepliesActivity;
 import org.telegram.ui.Cells.ContextLinkCell;
 import org.telegram.ui.Cells.MentionCell;
 import org.telegram.ui.Cells.StickerCell;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.ContentPreviewViewer;
 import org.telegram.ui.PhotoViewer;
 
 import java.util.ArrayList;
 
-public class MentionsContainerView extends BlurredFrameLayout implements NotificationCenter.NotificationCenterDelegate {
+public class MentionsContainerView extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
 
-    private final SizeNotifierFrameLayout sizeNotifierFrameLayout;
     private final Theme.ResourcesProvider resourcesProvider;
 
     private MentionsListView listView;
@@ -63,24 +63,19 @@ public class MentionsContainerView extends BlurredFrameLayout implements Notific
     BaseFragment baseFragment;
 
     private float containerTop, containerBottom, containerPadding, listViewPadding;
-    private boolean allowBlur;
     private RecyclerListView.OnItemClickListener mentionsOnItemClickListener;
     private Delegate delegate;
 
-    public MentionsContainerView(@NonNull Context context, long dialogId, long threadMessageId, BaseFragment baseFragment, SizeNotifierFrameLayout container, Theme.ResourcesProvider resourcesProvider) {
-        super(context, container);
+    public MentionsContainerView(@NonNull Context context, long dialogId, long threadMessageId, BaseFragment baseFragment, Theme.ResourcesProvider resourcesProvider) {
+        super(context);
         this.baseFragment = baseFragment;
-        this.sizeNotifierFrameLayout = container;
         this.resourcesProvider = resourcesProvider;
-        this.drawBlur = false;
-        this.isTopView = false;
         setVisibility(View.GONE);
         setWillNotDraw(false);
 
         listViewPadding = (int) Math.min(AndroidUtilities.dp(36 * 3.5f), AndroidUtilities.displaySize.y * 0.22f);
 
         listView = new MentionsListView(context, resourcesProvider);
-        listView.setTranslationY(AndroidUtilities.dp(6));
         linearLayoutManager = new LinearLayoutManager(context) {
             @Override
             public boolean supportsPredictiveItemAnimations() {
@@ -240,6 +235,7 @@ public class MentionsContainerView extends BlurredFrameLayout implements Notific
         }, resourcesProvider, isStories());
         paddedAdapter = new PaddedListAdapter(adapter);
         listView.setAdapter(paddedAdapter);
+        listView.setTranslationY(AndroidUtilities.dp(6));
 
         addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         setReversed(false);
@@ -304,7 +300,6 @@ public class MentionsContainerView extends BlurredFrameLayout implements Notific
     }
 
     private Rect rect = new Rect();
-    private Path path;
     private Paint paint;
 
     public float clipBottom() {
@@ -322,7 +317,7 @@ public class MentionsContainerView extends BlurredFrameLayout implements Notific
     }
 
     @Override
-    public void dispatchDraw(Canvas canvas) {
+    public void dispatchDraw(@NonNull Canvas canvas) {
         boolean reversed = isReversed();
         boolean topPadding = (adapter.isStickers() || adapter.isBotContext()) && adapter.isMediaLayout() && adapter.getBotContextSwitch() == null && adapter.getBotWebViewSwitch() == null;
         containerPadding = AndroidUtilities.dp(2 + (topPadding ? 2 : 0));
@@ -365,22 +360,10 @@ public class MentionsContainerView extends BlurredFrameLayout implements Notific
         }
         paint.setColor(color != null ? color : getThemedColor(Theme.key_chat_messagePanelBackground));
 
-        if (allowBlur && SharedConfig.chatBlurEnabled() && sizeNotifierFrameLayout != null) {
-            if (r > 0) {
-                canvas.save();
-                if (path == null) {
-                    path = new Path();
-                } else {
-                    path.reset();
-                }
-                AndroidUtilities.rectTmp.set(rect);
-                path.addRoundRect(AndroidUtilities.rectTmp, r, r, Path.Direction.CW);
-                canvas.clipPath(path);
-            }
-            sizeNotifierFrameLayout.drawBlurRect(canvas, getY(), rect, paint, reversed);
-            if (r > 0) {
-                canvas.restore();
-            }
+        if (backgroundDrawable != null) {
+            backgroundDrawable.setRadius(r);
+            backgroundDrawable.setBounds(rect);
+            backgroundDrawable.draw(canvas);
         } else {
             drawRoundRect(canvas, rect, r);
         }
@@ -593,7 +576,7 @@ public class MentionsContainerView extends BlurredFrameLayout implements Notific
         }
 
         @Override
-        public void sendButtonPressed(int index, VideoEditedInfo videoEditedInfo, boolean notify, int scheduleDate, boolean forceDocument) {
+        public void sendButtonPressed(int index, VideoEditedInfo videoEditedInfo, boolean notify, int scheduleDate, int scheduleRepeatPeriod, boolean forceDocument) {
             if (index < 0 || index >= botContextResults.size()) {
                 return;
             }
@@ -886,7 +869,7 @@ public class MentionsContainerView extends BlurredFrameLayout implements Notific
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
     }
 
     @Override
@@ -914,4 +897,23 @@ public class MentionsContainerView extends BlurredFrameLayout implements Notific
         return false;
     }
 
+
+
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+    }
+
+
+
+    private @Nullable BlurredBackgroundDrawable backgroundDrawable;
+
+    public void setBackgroundDrawable(@NonNull BlurredBackgroundDrawable backgroundDrawable) {
+        this.backgroundDrawable = backgroundDrawable;
+        this.backgroundDrawable.setPadding(0);
+        this.backgroundDrawable.setStrokeWidth(0, 0);
+        listView.setPadding(0, 0, 0, 0);
+        invalidate();
+    }
 }

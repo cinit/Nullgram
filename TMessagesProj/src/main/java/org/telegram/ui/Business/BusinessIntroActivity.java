@@ -46,20 +46,22 @@ import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.Components.CrossfadeDrawable;
+import org.telegram.ui.Components.CircularProgressDrawable;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.EditTextCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ChatAttachAlert;
 import org.telegram.ui.Components.ChatGreetingsView;
-import org.telegram.ui.Components.CircularProgressDrawable;
-import org.telegram.ui.Components.CrossfadeDrawable;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
@@ -76,7 +78,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 
     @Override
     public boolean onFragmentCreate() {
-        getNotificationCenter().addObserver(this, NotificationCenter.userInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.userInfoDidLoad);
         MediaDataController.getInstance(currentAccount).checkStickers(MediaDataController.TYPE_IMAGE);
         MediaDataController.getInstance(currentAccount).loadRecents(MediaDataController.TYPE_IMAGE, false, true, false);
         MediaDataController.getInstance(currentAccount).loadRecents(MediaDataController.TYPE_FAVE, false, true, false);
@@ -104,6 +106,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
     private static final int done_button = 1;
     private CrossfadeDrawable doneButtonDrawable;
     private ActionBarMenuItem doneButton;
+    private boolean saving;
 
     @Override
     protected CharSequence getTitle() {
@@ -194,7 +197,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
         previewContainer.addView(previewBackground, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
         previewContainer.addView(greetingsView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 42, 18, 42, 18));
 
-        titleEdit = new EditTextCell(context, getString(R.string.BusinessIntroTitleHint), false, false, getMessagesController().introTitleLengthLimit, resourceProvider) {
+        titleEdit = new EditTextCell(context, getString(R.string.BusinessIntroTitleHint), false, false, getMessagesController().config.introTitleLengthLimit.get(), resourceProvider) {
             @Override
             protected void onTextChanged(CharSequence newText) {
                 greetingsView.setPreview(titleEdit.getText().toString(), messageEdit.getText().toString());
@@ -210,10 +213,10 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
         };
         titleEdit.autofocused = true;
         titleEdit.setShowLimitOnFocus(true);
-        titleEdit.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(titleEdit, Theme.key_windowBackgroundWhite, getResourceProvider());
         titleEdit.setDivider(true);
         titleEdit.hideKeyboardOnEnter();
-        messageEdit = new EditTextCell(context, getString(R.string.BusinessIntroMessageHint), true, false, getMessagesController().introDescriptionLengthLimit, resourceProvider) {
+        messageEdit = new EditTextCell(context, getString(R.string.BusinessIntroMessageHint), true, false, getMessagesController().config.introDescriptionLengthLimit.get(), resourceProvider) {
             @Override
             protected void onTextChanged(CharSequence newText) {
                 greetingsView.setPreview(titleEdit.getText().toString(), messageEdit.getText().toString());
@@ -228,7 +231,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
             }
         };
         messageEdit.setShowLimitOnFocus(true);
-        messageEdit.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(messageEdit, Theme.key_windowBackgroundWhite, getResourceProvider());
         messageEdit.setDivider(true);
         messageEdit.hideKeyboardOnEnter();
 
@@ -240,7 +243,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
-                    if (onBackPressed()) {
+                    if (onBackPressed(true)) {
                         finishFragment();
                     }
                 } else if (id == done_button) {
@@ -419,13 +422,15 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
     private void checkDone(boolean animated, boolean ignoreClear) {
         if (doneButton == null) return;
         final boolean hasChanges = hasChanges();
+        final float progress = hasChanges ? 1f : 0f;
         doneButton.setEnabled(hasChanges);
         if (animated) {
-            doneButton.animate().alpha(hasChanges ? 1.0f : 0.0f).scaleX(hasChanges ? 1.0f : 0.0f).scaleY(hasChanges ? 1.0f : 0.0f).setDuration(180).start();
+            doneButton.animate().alpha(progress).scaleX(progress).scaleY(progress).setDuration(180).start();
         } else {
-            doneButton.setAlpha(hasChanges ? 1.0f : 0.0f);
-            doneButton.setScaleX(hasChanges ? 1.0f : 0.0f);
-            doneButton.setScaleY(hasChanges ? 1.0f : 0.0f);
+            doneButton.animate().cancel();
+            doneButton.setAlpha(progress);
+            doneButton.setScaleX(progress);
+            doneButton.setScaleY(progress);
         }
         if (listView != null && listView.adapter != null && clearVisible != !isEmpty()) {
             saveScrollPosition();
@@ -436,7 +441,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 
     private int shiftDp = -4;
     private void processDone() {
-        if (doneButtonDrawable.getProgress() > 0f) return;
+        if (saving) return;
 
 //        if (!isEmpty()) {
 //            if (TextUtils.isEmpty(titleEdit.getText())) {
@@ -451,6 +456,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 //            }
 //        }
 
+        saving = true;
         doneButtonDrawable.animateToProgress(1f);
         TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
         TL_account.updateBusinessIntro req = new TL_account.updateBusinessIntro();
@@ -487,9 +493,11 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 
         getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
             if (err != null) {
+                saving = false;
                 doneButtonDrawable.animateToProgress(0f);
                 BulletinFactory.showError(err);
             } else if (res instanceof TLRPC.TL_boolFalse) {
+                saving = false;
                 doneButtonDrawable.animateToProgress(0f);
                 BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.UnknownError)).show();
             } else {
@@ -503,17 +511,19 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
     }
 
     @Override
-    public boolean onBackPressed() {
+    public boolean onBackPressed(boolean invoked) {
         if (hasChanges()) {
-            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-            builder.setTitle(LocaleController.getString(R.string.UnsavedChanges));
-            builder.setMessage(LocaleController.getString(R.string.BusinessIntroUnsavedChanges));
-            builder.setPositiveButton(LocaleController.getString(R.string.ApplyTheme), (dialogInterface, i) -> processDone());
-            builder.setNegativeButton(LocaleController.getString(R.string.PassportDiscard), (dialog, which) -> finishFragment());
-            showDialog(builder.create());
+            if (invoked) {
+                final AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                builder.setTitle(LocaleController.getString(R.string.UnsavedChanges));
+                builder.setMessage(LocaleController.getString(R.string.BusinessIntroUnsavedChanges));
+                builder.setPositiveButton(LocaleController.getString(R.string.ApplyTheme), (dialogInterface, i) -> processDone());
+                builder.setNegativeButton(LocaleController.getString(R.string.PassportDiscard), (dialog, which) -> finishFragment());
+                showDialog(builder.create());
+            }
             return false;
         }
-        return super.onBackPressed();
+        return super.onBackPressed(invoked);
     }
 
 
@@ -563,7 +573,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
             };
             chatAttachAlert.setDelegate(new ChatAttachAlert.ChatAttachViewDelegate() {
                 @Override
-                public void didPressedButton(int button, boolean arg, boolean notify, int scheduleDate, long effectId, boolean invertMedia, boolean forceDocument, long payStars) {
+                public void didPressedButton(int button, boolean arg, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long effectId, boolean invertMedia, boolean forceDocument, long payStars) {
 
                 }
                 @Override
@@ -596,4 +606,14 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
         }
     }
 
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    public void onInsets(int left, int top, int right, int bottom) {
+        listView.setPadding(0, 0, 0, bottom);
+        listView.setClipToPadding(false);
+    }
 }

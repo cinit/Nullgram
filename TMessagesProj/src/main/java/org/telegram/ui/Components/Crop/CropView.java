@@ -56,7 +56,7 @@ import java.util.ArrayList;
 
 public class CropView extends FrameLayout implements CropAreaView.AreaViewListener, CropGestureDetector.CropGestureListener {
     private static final float EPSILON = 0.00001f;
-    private static final int RESULT_SIDE = AndroidUtilities.getPhotoSize();
+    private static final int RESULT_SIDE = 1280;
     private static final float MAX_SCALE = 30.0f;
 
     public CropAreaView areaView;
@@ -1100,7 +1100,7 @@ public class CropView extends FrameLayout implements CropAreaView.AreaViewListen
                         bw = b.getHeight();
                         bh = b.getWidth();
                     }
-                    if (entity.type == VideoEditedInfo.MediaEntity.TYPE_TEXT) {
+                    if (entity.type == VideoEditedInfo.MediaEntity.TYPE_TEXT || entity.type == VideoEditedInfo.MediaEntity.TYPE_CAPTION) {
                         entity.width = entity.width * w / canvasBitmap.getWidth() * scale * stateScale;
                         entity.height = entity.height * h / canvasBitmap.getHeight() * scale * stateScale;
                     } else {

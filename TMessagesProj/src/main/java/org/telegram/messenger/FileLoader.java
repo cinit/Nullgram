@@ -130,7 +130,7 @@ public class FileLoader extends BaseController {
         }
     }
 
-    public DispatchQueue getFileLoaderQueue() {
+    public DispatchQueue2 getFileLoaderQueue() {
         return fileLoaderQueue;
     }
 
@@ -214,7 +214,7 @@ public class FileLoader extends BaseController {
 
     public final static int PRELOAD_CACHE_TYPE = 11;
 
-    private volatile static DispatchQueue fileLoaderQueue = new DispatchQueue("fileUploadQueue");
+    private volatile static DispatchQueue2 fileLoaderQueue = new DispatchQueue2("fileUploadQueue");
     private final FilePathDatabase filePathDatabase;
 
     private final LinkedList<FileUploadOperation> uploadOperationQueue = new LinkedList<>();
@@ -561,6 +561,26 @@ public class FileLoader extends BaseController {
         cancelLoadFile(document, false);
     }
 
+    public void cancelLoadFileOnCellDetach(TLRPC.Document document) {
+        String fileName = getAttachFileName(document);
+        fileLoaderQueue.postRunnable(() -> cancelActiveLoad(fileName, true));
+    }
+
+    private void cancelActiveLoad(String fileName, boolean onCellDetach) {
+        FileLoadOperation operation = loadOperationPaths.get(fileName);
+        if (operation == null || onCellDetach && operation.requestedByAppUpdate) {
+            return;
+        }
+        // A later request for this attachment may already be waiting on the queue.
+        LoadOperationUIObject entry = loadOperationPathsUI.get(fileName);
+        boolean removed = entry != null && entry.loadInternalRunnable == null && loadOperationPathsUI.remove(fileName, entry);
+        loadOperationPaths.remove(fileName);
+        operation.getQueue().cancel(operation);
+        if (removed) {
+            AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged));
+        }
+    }
+
     public void cancelLoadFile(TLRPC.Document document, boolean deleteFile) {
         cancelLoadFile(document, null, null, null, null, null, deleteFile);
     }
@@ -621,13 +641,7 @@ public class FileLoader extends BaseController {
         if (runnable != null) {
             fileLoaderQueue.cancelRunnable(runnable);
         }
-        fileLoaderQueue.postRunnable(() -> {
-            FileLoadOperation operation = loadOperationPaths.remove(fileName);
-            if (operation != null) {
-                FileLoaderPriorityQueue queue = operation.getQueue();
-                queue.cancel(operation);
-            }
-        });
+        fileLoaderQueue.postRunnable(() -> cancelActiveLoad(fileName, false));
         if (removed && document != null) {
             AndroidUtilities.runOnUIThread(() -> {
                 getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
@@ -644,12 +658,7 @@ public class FileLoader extends BaseController {
         if (runnable != null) {
             fileLoaderQueue.cancelRunnable(runnable);
         }
-        fileLoaderQueue.postRunnable(() -> {
-            FileLoadOperation operation2 = loadOperationPaths.remove(fileName);
-            if (operation2 != null) {
-                operation2.getQueue().cancel(operation2);
-            }
-        });
+        fileLoaderQueue.postRunnable(() -> cancelActiveLoad(fileName, false));
         if (removed) {
             AndroidUtilities.runOnUIThread(() -> {
                 getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
@@ -693,19 +702,13 @@ public class FileLoader extends BaseController {
 
     public void cancelLoadAllFiles() {
         for (String fileName : loadOperationPathsUI.keySet()) {
-            LoadOperationUIObject uiObject = loadOperationPathsUI.get(fileName);
+            LoadOperationUIObject uiObject = loadOperationPathsUI.remove(fileName);
             Runnable runnable = uiObject != null ? uiObject.loadInternalRunnable : null;
             boolean removed = uiObject != null;
             if (runnable != null) {
                 fileLoaderQueue.cancelRunnable(runnable);
             }
-            fileLoaderQueue.postRunnable(() -> {
-                FileLoadOperation operation = loadOperationPaths.remove(fileName);
-                if (operation != null) {
-                    FileLoaderPriorityQueue queue = operation.getQueue();
-                    queue.cancel(operation);
-                }
-            });
+            fileLoaderQueue.postRunnable(() -> cancelActiveLoad(fileName, false));
             //            if (removed && document != null) {
             //                AndroidUtilities.runOnUIThread(() -> {
             //                    getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
@@ -864,6 +867,7 @@ public class FileLoader extends BaseController {
         priority = getPriorityValue(priority);
 
         if (operation != null) {
+            operation.requestedByAppUpdate |= "update".equals(parentObject);
             if (cacheType != 10 && operation.isPreloadVideoOperation()) {
                 operation.setIsPreloadVideoOperation(false);
             }
@@ -929,6 +933,7 @@ public class FileLoader extends BaseController {
             }
         }
 
+        operation.requestedByAppUpdate = "update".equals(parentObject);
         FileLoaderPriorityQueue loaderQueue;
         int index = Utilities.clamp(operation.getDatacenterId() - 1, 4, 0);
         boolean isStory = parentObject instanceof TL_stories.StoryItem;
@@ -1040,7 +1045,10 @@ public class FileLoader extends BaseController {
 
             @Override
             public void didFailedLoadingFile(FileLoadOperation operation, int reason) {
-                loadOperationPathsUI.remove(fileName);
+                // Cancellation releases its UI entry. A retry may already be registered here.
+                if (reason != 1) {
+                    loadOperationPathsUI.remove(fileName);
+                }
                 checkDownloadQueue(operation, operation.getQueue());
                 if (delegate != null) {
                     delegate.fileDidFailedLoad(fileName, reason);
@@ -1180,6 +1188,14 @@ public class FileLoader extends BaseController {
             loadOperationPathsUI.put(fileName, uiObject);
         }
         fileLoaderQueue.postRunnable(runnable);
+    }
+
+    // Holds the stream open for a player that is about to be created, so the first requests
+    // go out while the viewer is built; the player's own stream joins the same operation.
+    private static final FileLoadOperationStream pendingPlayerStream = () -> {};
+
+    public void startVideoStream(TLRPC.Document document, Object parentObject) {
+        fileLoaderQueue.postRunnable(() -> loadFileInternal(document, null, null, null, null, parentObject, null, 0, FileStreamLoadOperation.getStreamPrioriy(document), pendingPlayerStream, 0, false, 0));
     }
 
     protected FileLoadOperation loadStreamFile(final FileLoadOperationStream stream, final TLRPC.Document document, final ImageLocation location, final Object parentObject, final long offset, final boolean priority, int loadingPriority) {

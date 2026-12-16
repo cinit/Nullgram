@@ -10,7 +10,6 @@ import android.graphics.drawable.Drawable;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
-import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.core.graphics.ColorUtils;
@@ -66,7 +65,7 @@ public class UnreadCounterTextView extends View {
         textLayoutOut = textLayout;
         iconOut = icon;
         layoutPaint.setTypeface(AndroidUtilities.bold());
-        layoutTextWidth = (int) Math.ceil(layoutPaint.measureText(text, 0, text.length()));
+        layoutTextWidth = (int) Math.ceil(Layout.getDesiredWidth(text, layoutPaint));
         icon = null;
         textLayout = new StaticLayout(text, layoutPaint, layoutTextWidth, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, true);
         setContentDescription(text);
@@ -89,7 +88,7 @@ public class UnreadCounterTextView extends View {
 
     public void setText(CharSequence text) {
         layoutPaint.setTypeface(AndroidUtilities.bold());
-        layoutTextWidth = (int) Math.ceil(layoutPaint.measureText(text, 0, text.length()));
+        layoutTextWidth = (int) Math.ceil(Layout.getDesiredWidth(text, layoutPaint));
         icon = null;
         textLayout = new StaticLayout(text, layoutPaint, layoutTextWidth, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, true);
         setContentDescription(text);
@@ -98,7 +97,7 @@ public class UnreadCounterTextView extends View {
 
     public void setTextInfo(CharSequence text) {
         layoutPaint.setTypeface(null);
-        layoutTextWidth = (int) Math.ceil(layoutPaint.measureText(text, 0, text.length()));
+        layoutTextWidth = (int) Math.ceil(Layout.getDesiredWidth(text, layoutPaint));
         icon = null;
         textLayout = new StaticLayout(text, layoutPaint, layoutTextWidth + 1, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, true);
         setContentDescription(text);
@@ -107,7 +106,7 @@ public class UnreadCounterTextView extends View {
 
     public void setTextInfo(Drawable icon, CharSequence text) {
         layoutPaint.setTypeface(null);
-        layoutTextWidth = (int) Math.ceil(layoutPaint.measureText(text, 0, text.length()));
+        layoutTextWidth = (int) Math.ceil(Layout.getDesiredWidth(text, layoutPaint));
         this.icon = icon;
         textLayout = new StaticLayout(text, layoutPaint, layoutTextWidth + 1, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, true);
         setContentDescription(text);
@@ -138,42 +137,8 @@ public class UnreadCounterTextView extends View {
         }
     }
 
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            if (textLayout != null) {
-                int lineWidth = (int) Math.ceil(textLayout.getLineWidth(0));
-                int contentWidth;
-                if (getMeasuredWidth() == ((View)getParent()).getMeasuredWidth()) {
-                    contentWidth = getMeasuredWidth() - AndroidUtilities.dp(96);
-                } else {
-                    if (isTouchFullWidth())  {
-                        contentWidth = getMeasuredWidth();
-                    } else {
-                        contentWidth = lineWidth + (circleWidth > 0 ? circleWidth + AndroidUtilities.dp(8) : 0);
-                        contentWidth += AndroidUtilities.dp(48);
-                    }
-                }
-                int x = (getMeasuredWidth() - contentWidth) / 2;
-                rect.set(
-                        x, getMeasuredHeight() / 2f - contentWidth / 2f,
-                        x + contentWidth, getMeasuredHeight() / 2f + contentWidth / 2f
-                );
-                if (!rect.contains(event.getX(), event.getY())) {
-                    setPressed(false);
-                    return false;
-                }
-            }
-        }
-        return super.onTouchEvent(event);
-    }
-
     protected Theme.ResourcesProvider getResourceProvider() {
         return null;
-    }
-
-    protected boolean isTouchFullWidth() {
-        return false;
     }
 
     protected void updateCounter() {

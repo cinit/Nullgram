@@ -18,7 +18,9 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_update;
 import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tgnet.tl.TL_update;
 import org.telegram.ui.ChatActivity;
 
 import java.util.ArrayList;
@@ -89,7 +91,7 @@ public class QuickRepliesController {
             if (containsGreeting && containsAway) break;
         }
         final int currentCount = replies.size() + (containsGreeting ? 0 : 1) + (containsAway ? 0 : 1);
-        return currentCount < MessagesController.getInstance(currentAccount).quickRepliesLimit;
+        return currentCount < MessagesController.getInstance(currentAccount).config.quickRepliesLimit.get();
     }
 
     public final ArrayList<QuickReply> replies = new ArrayList<>();
@@ -556,8 +558,8 @@ public class QuickRepliesController {
     }
 
     public boolean processUpdate(TLRPC.Update update, String quick_reply_shortcut, int quick_reply_shortcut_id) {
-        if (update instanceof TLRPC.TL_updateQuickReplyMessage) {
-            TLRPC.Message message = ((TLRPC.TL_updateQuickReplyMessage) update).message;
+        if (update instanceof TL_update.TL_updateQuickReplyMessage) {
+            TLRPC.Message message = ((TL_update.TL_updateQuickReplyMessage) update).message;
             ensureLoaded(() -> {
                 if ((message.flags & 1073741824) != 0) {
                     QuickReply reply = findReply(message.quick_reply_shortcut_id);
@@ -601,9 +603,9 @@ public class QuickRepliesController {
                 }
             });
             return true;
-        } else if (update instanceof TLRPC.TL_updateQuickReplies) {
+        } else if (update instanceof TL_update.TL_updateQuickReplies) {
             ensureLoaded(() -> {
-                ArrayList<TLRPC.TL_quickReply> quick_replies = ((TLRPC.TL_updateQuickReplies) update).quick_replies;
+                ArrayList<TLRPC.TL_quickReply> quick_replies = ((TL_update.TL_updateQuickReplies) update).quick_replies;
                 ArrayList<QuickReply> oldReplies = new ArrayList<>(replies);
                 replies.clear();
                 for (int i = 0; i < quick_replies.size(); ++i) {
@@ -633,9 +635,9 @@ public class QuickRepliesController {
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.quickRepliesUpdated);
             });
             return true;
-        } else if (update instanceof TLRPC.TL_updateNewQuickReply) {
+        } else if (update instanceof TL_update.TL_updateNewQuickReply) {
             ensureLoaded(() -> {
-                TLRPC.TL_quickReply tlreply = ((TLRPC.TL_updateNewQuickReply) update).quick_reply;
+                TLRPC.TL_quickReply tlreply = ((TL_update.TL_updateNewQuickReply) update).quick_reply;
                 QuickRepliesController.QuickReply reply = findReply(tlreply.shortcut_id);
                 if (reply != null) {
                     reply.name = tlreply.shortcut;
@@ -660,9 +662,9 @@ public class QuickRepliesController {
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.quickRepliesUpdated);
             });
             return true;
-        } else if (update instanceof TLRPC.TL_updateDeleteQuickReply) {
+        } else if (update instanceof TL_update.TL_updateDeleteQuickReply) {
             ensureLoaded(() -> {
-                int id = ((TLRPC.TL_updateDeleteQuickReply) update).shortcut_id;
+                int id = ((TL_update.TL_updateDeleteQuickReply) update).shortcut_id;
                 QuickReply reply = findReply(id);
                 if (reply != null) {
                     replies.remove(reply);
@@ -683,9 +685,9 @@ public class QuickRepliesController {
                 }
             });
             return true;
-        } else if (update instanceof TLRPC.TL_updateDeleteQuickReplyMessages) {
+        } else if (update instanceof TL_update.TL_updateDeleteQuickReplyMessages) {
             ensureLoaded(() -> {
-                TLRPC.TL_updateDeleteQuickReplyMessages upd = (TLRPC.TL_updateDeleteQuickReplyMessages) update;
+                TL_update.TL_updateDeleteQuickReplyMessages upd = (TL_update.TL_updateDeleteQuickReplyMessages) update;
                 int id = upd.shortcut_id;
                 QuickReply quickReply = findReply(id);
                 if (quickReply != null) {

@@ -43,7 +43,6 @@ import android.widget.TextView
 import android.widget.TimePicker
 import androidx.core.content.FileProvider
 import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,12 +65,17 @@ import org.telegram.messenger.MessageObject
 import org.telegram.messenger.MessagesController
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
+import org.telegram.messenger.TelegramQRCodeWriter
 import org.telegram.messenger.UserConfig
 import org.telegram.messenger.Utilities
+import org.telegram.messenger.utils.tlutils.TlUtils
 import org.telegram.tgnet.ConnectionsManager
 import org.telegram.tgnet.RequestDelegate
+import org.telegram.tgnet.SerializedData
 import org.telegram.tgnet.TLObject
 import org.telegram.tgnet.TLRPC
+import org.telegram.tgnet.tl.TL_iv
+import org.telegram.tgnet.tl.TL_keyboard
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
@@ -90,6 +94,7 @@ import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.Forum.ForumUtilities
 import org.telegram.ui.Components.LayoutHelper
 import org.telegram.ui.Components.TranscribeButton
+import top.qwq2333.nullgram.helpers.TranslateHelper
 import top.qwq2333.nullgram.helpers.QrHelper
 import top.qwq2333.nullgram.helpers.QrHelper.readQr
 import top.qwq2333.nullgram.tryOrLog
@@ -503,8 +508,10 @@ class MessageUtils(num: Int) : BaseController(num) {
         editText.setPadding(0, 0, 0, 0)
         builder.setView(editText)
         builder.setPositiveButton(LocaleController.getString("OK", R.string.OK)) { dialogInterface: DialogInterface?, i: Int ->
-            val button = TLRPC.TL_keyboardButtonCallback()
-            button.data = editText.getText().toString().toByteArray(StandardCharsets.UTF_8)
+            val button = TL_keyboard.TL_keyboardInlineButton()
+            val callback = TL_keyboard.TL_inlineButtonTypeCallback()
+            callback.data = editText.getText().toString().toByteArray(StandardCharsets.UTF_8)
+            button.type = callback
             sendMessagesHelper.sendCallback(true, messageObject, button, fragment)
         }
         builder.setNegativeButton(LocaleController.getString("Cancel", R.string.Cancel), null)
@@ -536,7 +543,7 @@ class MessageUtils(num: Int) : BaseController(num) {
             val hints = HashMap<EncodeHintType, Any?>()
             hints[EncodeHintType.ERROR_CORRECTION] = ErrorCorrectionLevel.M
             hints[EncodeHintType.MARGIN] = 0
-            val writer = QRCodeWriter()
+            val writer = TelegramQRCodeWriter()
             return writer.encode(key, 768, 768, hints, null)
         }
         return null
@@ -547,6 +554,8 @@ class MessageUtils(num: Int) : BaseController(num) {
             return false
         }
         return if (messageObject.isPoll) {
+            true
+        } else if (hasTranslatableRichMessage(messageObject)) {
             true
         } else !TextUtils.isEmpty(messageObject.messageOwner.message) && !isLinkOrEmojiOnlyMessage(messageObject)
     }
@@ -571,11 +580,13 @@ class MessageUtils(num: Int) : BaseController(num) {
             val pollText = StringBuilder(poll.question.text).append("\n")
             for (answer in poll.answers) {
                 pollText.append("\n\uD83D\uDD18 ")
-                pollText.append(answer.text)
+                pollText.append(answer.text.text)
             }
             pollText.toString()
         } else if (messageObject.isVoiceTranscriptionOpen) {
             messageObject.messageOwner.voiceTranscription
+        } else if (hasTranslatableRichMessage(messageObject)) {
+            getRichMessagePlainText(messageObject.messageOwner.rich_message)
         } else {
             messageObject.messageOwner.message
         }
@@ -589,12 +600,231 @@ class MessageUtils(num: Int) : BaseController(num) {
             selectedObject
         } else if (selectedObject.isVoiceTranscriptionOpen && !TextUtils.isEmpty(selectedObject.messageOwner.voiceTranscription) && !TranscribeButton.isTranscribing(selectedObject)) {
             selectedObject
+        } else if (hasTranslatableRichMessage(selectedObject)) {
+            selectedObject
         } else if (!selectedObject.isVoiceTranscriptionOpen && !TextUtils.isEmpty(selectedObject.messageOwner.message) && !isLinkOrEmojiOnlyMessage(selectedObject)) {
             selectedObject
         } else null
         return if (messageObject != null && messageObject.translating) {
             null
         } else messageObject
+    }
+
+    fun hasTranslatableRichMessage(messageObject: MessageObject?): Boolean {
+        val richMessage = messageObject?.messageOwner?.rich_message ?: return false
+        val units = ArrayList<RichTranslationUnit>()
+        collectRichMessageUnits(richMessage, units)
+        return units.isNotEmpty()
+    }
+
+    fun translateRichMessage(
+        richMessage: TL_iv.RichMessage?,
+        sourceLanguage: String?,
+        onSuccess: (TL_iv.RichMessage, String?, String?) -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        val translatedRichMessage = copyRichMessage(richMessage)
+        if (translatedRichMessage == null) {
+            onError(IllegalArgumentException("Invalid rich message"))
+            return
+        }
+        val units = ArrayList<RichTranslationUnit>()
+        collectRichMessageUnits(translatedRichMessage, units)
+        if (units.isEmpty()) {
+            onError(UnsupportedOperationException("Unsupported translation query"))
+            return
+        }
+        translateRichUnit(translatedRichMessage, units, 0, sourceLanguage.orEmpty(), null, null, onSuccess, onError)
+    }
+
+    private class RichTranslationUnit(
+        val get: () -> String?,
+        val set: (String) -> Unit
+    )
+
+    private fun translateRichUnit(
+        richMessage: TL_iv.RichMessage,
+        units: ArrayList<RichTranslationUnit>,
+        index: Int,
+        sourceLanguage: String,
+        detectedSourceLanguage: String?,
+        targetLanguage: String?,
+        onSuccess: (TL_iv.RichMessage, String?, String?) -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        if (index >= units.size) {
+            onSuccess(richMessage, detectedSourceLanguage ?: sourceLanguage, targetLanguage)
+            return
+        }
+        val unit = units[index]
+        val original = unit.get()
+        if (!isTranslatableRichText(original)) {
+            translateRichUnit(richMessage, units, index + 1, sourceLanguage, detectedSourceLanguage, targetLanguage, onSuccess, onError)
+            return
+        }
+        TranslateHelper.translate(original!!, sourceLanguage, onSuccess = { translation, sourceLanguageT, targetLanguageT ->
+            if (translation !is String) {
+                onError(UnsupportedOperationException("Unsupported translation query"))
+                return@translate Unit
+            }
+            unit.set(if (TranslateHelper.showOriginal) "$original\n--------\n$translation" else translation)
+            translateRichUnit(
+                richMessage,
+                units,
+                index + 1,
+                if (sourceLanguage.isEmpty()) sourceLanguageT else sourceLanguage,
+                detectedSourceLanguage ?: sourceLanguageT,
+                targetLanguage ?: targetLanguageT,
+                onSuccess,
+                onError
+            )
+            Unit
+        }, onError = { e ->
+            onError(e)
+            Unit
+        })
+    }
+
+    private fun copyRichMessage(richMessage: TL_iv.RichMessage?): TL_iv.RichMessage? {
+        if (richMessage == null) {
+            return null
+        }
+        var output: SerializedData? = null
+        var input: SerializedData? = null
+        return try {
+            output = SerializedData()
+            richMessage.serializeToStream(output)
+            input = SerializedData(output.toByteArray())
+            TL_iv.RichMessage.TLdeserialize(input, input.readInt32(false), false)
+        } catch (e: Exception) {
+            null
+        } finally {
+            output?.cleanup()
+            input?.cleanup()
+        }
+    }
+
+    private fun getRichMessagePlainText(richMessage: TL_iv.RichMessage?): String {
+        if (richMessage == null) {
+            return ""
+        }
+        val units = ArrayList<RichTranslationUnit>()
+        collectRichMessageUnits(richMessage, units)
+        return units.mapNotNull { it.get() }.joinToString("\n")
+    }
+
+    private fun collectRichMessageUnits(richMessage: TL_iv.RichMessage, units: ArrayList<RichTranslationUnit>) {
+        richMessage.blocks?.forEach { collectRichBlockUnits(it, units) }
+    }
+
+    private fun collectRichBlocksUnits(blocks: ArrayList<TL_iv.PageBlock>?, units: ArrayList<RichTranslationUnit>) {
+        blocks?.forEach { collectRichBlockUnits(it, units) }
+    }
+
+    private fun collectRichBlockUnits(block: TL_iv.PageBlock?, units: ArrayList<RichTranslationUnit>) {
+        if (block == null || block is TL_iv.pageBlockPreformatted || block is TL_iv.pageBlockMath) {
+            return
+        }
+        collectRichTextUnits(block.text, units)
+        collectPageCaptionUnits(block.caption, units)
+        when (block) {
+            is TL_iv.pageBlockAuthorDate -> collectRichTextUnits(block.author, units)
+            is TL_iv.pageBlockBlockquote -> collectRichTextUnits(block.caption, units)
+            is TL_iv.pageBlockBlockquoteBlocks -> {
+                collectRichBlocksUnits(block.blocks, units)
+                collectRichTextUnits(block.caption, units)
+            }
+            is TL_iv.pageBlockPullquote -> collectRichTextUnits(block.caption, units)
+            is TL_iv.pageBlockList -> block.items?.forEach { collectRichListItemUnits(it, units) }
+            is TL_iv.pageBlockCover -> collectRichBlockUnits(block.cover, units)
+            is TL_iv.pageBlockEmbedPost -> {
+                collectStringUnit({ block.author }, { block.author = it }, units)
+                collectRichBlocksUnits(block.blocks, units)
+            }
+            is TL_iv.pageBlockCollage -> collectRichBlocksUnits(block.items, units)
+            is TL_iv.pageBlockSlideshow -> collectRichBlocksUnits(block.items, units)
+            is TL_iv.pageBlockTable -> {
+                collectRichTextUnits(block.title, units)
+                block.rows?.forEach { row ->
+                    row.cells?.forEach { cell -> collectRichTextUnits(cell.text, units) }
+                }
+            }
+            is TL_iv.pageBlockOrderedList -> block.items?.forEach { collectRichOrderedListItemUnits(it, units) }
+            is TL_iv.pageBlockDetails -> {
+                collectRichBlocksUnits(block.blocks, units)
+                collectRichTextUnits(block.title, units)
+            }
+            is TL_iv.pageBlockRelatedArticles -> {
+                collectRichTextUnits(block.title, units)
+                block.articles?.forEach { article ->
+                    collectStringUnit({ article.title }, { article.title = it }, units)
+                    collectStringUnit({ article.description }, { article.description = it }, units)
+                    collectStringUnit({ article.author }, { article.author = it }, units)
+                }
+            }
+        }
+    }
+
+    private fun collectStringUnit(get: () -> String?, set: (String) -> Unit, units: ArrayList<RichTranslationUnit>) {
+        if (isTranslatableRichText(get())) {
+            units.add(RichTranslationUnit(get, set))
+        }
+    }
+
+    private fun collectRichOrderedListItemUnits(item: TL_iv.PageListOrderedItem?, units: ArrayList<RichTranslationUnit>) {
+        when (item) {
+            is TL_iv.TL_pageListOrderedItemText -> collectRichTextUnits(item.text, units)
+            is TL_iv.TL_pageListOrderedItemBlocks -> collectRichBlocksUnits(item.blocks, units)
+        }
+    }
+
+    private fun collectRichListItemUnits(item: TL_iv.PageListItem?, units: ArrayList<RichTranslationUnit>) {
+        when (item) {
+            is TL_iv.TL_pageListItemText -> collectRichTextUnits(item.text, units)
+            is TL_iv.TL_pageListItemBlocks -> collectRichBlocksUnits(item.blocks, units)
+        }
+    }
+
+    private fun collectPageCaptionUnits(caption: TL_iv.PageCaption?, units: ArrayList<RichTranslationUnit>) {
+        if (caption == null) {
+            return
+        }
+        collectRichTextUnits(caption.text, units)
+        collectRichTextUnits(caption.credit, units)
+    }
+
+    private fun collectRichTextUnits(text: TL_iv.RichText?, units: ArrayList<RichTranslationUnit>) {
+        when (text) {
+            null,
+            is TL_iv.textEmpty,
+            is TL_iv.textFixed,
+            is TL_iv.textImage,
+            is TL_iv.textMath,
+            is TL_iv.textCustomEmoji,
+            is TL_iv.textEmail,
+            is TL_iv.textPhone,
+            is TL_iv.textMention,
+            is TL_iv.textHashtag,
+            is TL_iv.textBotCommand,
+            is TL_iv.textCashtag,
+            is TL_iv.textAutoUrl,
+            is TL_iv.textAutoEmail,
+            is TL_iv.textAutoPhone,
+            is TL_iv.textBankCard,
+            is TL_iv.textMentionName,
+            is TL_iv.textDate -> return
+
+            is TL_iv.textPlain -> if (isTranslatableRichText(text.text)) {
+                units.add(RichTranslationUnit({ text.text }, { text.text = it }))
+            }
+
+            is TL_iv.textConcat -> text.texts?.forEach { collectRichTextUnits(it, units) }
+            else -> collectRichTextUnits(text.text, units)
+        }
+    }
+
+    private fun isTranslatableRichText(text: String?): Boolean {
+        return !text.isNullOrBlank() && !Emoji.fullyConsistsOfEmojis(text)
     }
 
     fun resetMessageContent(dialogId: Long, messageObject: MessageObject, translated: Boolean) {
@@ -773,23 +1003,26 @@ class MessageUtils(num: Int) : BaseController(num) {
     }
 
     fun getLastMessageFromUnblockUser(dialogId: Long): MessageObject? {
-        val cursor: SQLiteCursor
         var resp: MessageObject? = null
         try {
-            cursor = messagesStorage.database.queryFinalized(
+            val cursor = messagesStorage.database.queryFinalized(
                 String.format(
                     Locale.US,
-                    "SELECT data,send_state,mid,date FROM messages WHERE uid = %d ORDER BY date DESC LIMIT %d,%d",
+                    "SELECT data,send_state,mid,date FROM messages_v2 WHERE uid = %d ORDER BY date DESC LIMIT %d,%d",
                     dialogId,
                     0,
                     10
                 )
             )
-            while (cursor.next()) {
-                val data = cursor.byteBufferValue(0) ?: continue
-                val message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false)
-                data.reuse()
-                if (messagesController.blockePeers.indexOfKey(message.from_id.user_id) < 0) {
+            try {
+                while (cursor.next()) {
+                    val data = cursor.byteBufferValue(0) ?: continue
+                    val message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false)
+                    data.reuse()
+                    val fromId = message?.from_id
+                    if (message == null || fromId is TLRPC.TL_peerUser && messagesController.blockePeers.indexOfKey(fromId.user_id) >= 0) {
+                        continue
+                    }
                     resp = MessageObject(currentAccount, message, true, true)
                     message.send_state = cursor.intValue(1)
                     message.id = cursor.intValue(2)
@@ -803,8 +1036,9 @@ class MessageUtils(num: Int) : BaseController(num) {
                     }
                     break
                 }
+            } finally {
+                cursor.dispose()
             }
-            cursor.dispose()
         } catch (sqLiteException: SQLiteException) {
             Log.e("SQLiteException when read last message from unblocked user", sqLiteException)
             return null
@@ -813,6 +1047,28 @@ class MessageUtils(num: Int) : BaseController(num) {
     }
 
     companion object {
+        @JvmStatic
+        fun mergePollTranslation(current: TLRPC.Poll, original: TLRPC.Poll, translated: TLRPC.Poll): TLRPC.Poll? {
+            if (current.id != original.id || current.id != translated.id) {
+                return null
+            }
+            val merged = TLObject.deepCopy(current, TLRPC.Poll::TLdeserialize)
+            var hasTranslation = false
+            if (TlUtils.tlEquals(current.question, original.question) && !TlUtils.tlEquals(original.question, translated.question)) {
+                merged.question = TLObject.deepCopy(translated.question, TLRPC.TL_textWithEntities::TLdeserialize)
+                hasTranslation = true
+            }
+            merged.answers.forEach { answer ->
+                val previous = original.answers.firstOrNull { it.option.contentEquals(answer.option) } ?: return@forEach
+                val translatedAnswer = translated.answers.firstOrNull { it.option.contentEquals(answer.option) } ?: return@forEach
+                if (TlUtils.tlEquals(previous.text, answer.text) && !TlUtils.tlEquals(previous.text, translatedAnswer.text)) {
+                    answer.text = TLObject.deepCopy(translatedAnswer.text, TLRPC.TL_textWithEntities::TLdeserialize)
+                    hasTranslation = true
+                }
+            }
+            return merged.takeIf { hasTranslation }
+        }
+
         @JvmField
         val datacenterInfos = ArrayList<DatacenterInfo>(5)
 

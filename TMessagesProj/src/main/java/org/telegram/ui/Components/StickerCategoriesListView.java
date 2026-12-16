@@ -61,13 +61,14 @@ import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.HashSet;
 import java.util.Set;
 
-public class StickerCategoriesListView extends RecyclerListView {
+public class StickerCategoriesListView extends RecyclerListView implements Theme.Colorable {
 
     @IntDef({
         CategoriesType.DEFAULT,
@@ -154,7 +155,7 @@ public class StickerCategoriesListView extends RecyclerListView {
 
         setSelectorRadius(dp(15));
         setSelectorType(Theme.RIPPLE_MASK_CIRCLE_20DP);
-        setSelectorDrawableColor(getThemedColor(Theme.key_listSelector));
+        ThemeBind.listSelectorColor(this, Theme.key_listSelector, resourcesProvider);
         selectedPaint.setColor(getThemedColor(Theme.key_listSelector));
 
         setWillNotDraw(false);
@@ -636,7 +637,26 @@ public class StickerCategoriesListView extends RecyclerListView {
 
     static int loadedCategoryIcons = 0;
 
-    private class CategoryButton extends RLottieImageView {
+    public boolean isGlassDesign;
+
+    private int getGlassIconColor(float alpha) {
+        return ColorUtils.setAlphaComponent(
+                Theme.getColor(Theme.key_glass_defaultIcon, resourcesProvider),
+                (int) (255 * alpha));
+    }
+
+    private class CategoryButton extends RLottieImageView implements Theme.Colorable {
+
+        @Override
+        public void updateColors() {
+            try {
+                if (selectedAnimator == null) {
+                    updateSelectedT(selectedT);
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
 
         private int imageColor;
         private float selectedT;
@@ -646,7 +666,7 @@ public class StickerCategoriesListView extends RecyclerListView {
         public CategoryButton(Context context) {
             super(context);
 
-            setImageColor(getThemedColor(Theme.key_chat_emojiPanelIcon));
+            setImageColor(isGlassDesign ? getGlassIconColor(0.4f) : getThemedColor(Theme.key_chat_emojiPanelIcon));
             setScaleType(ScaleType.CENTER);
 
             setLayerNum(layerNum);
@@ -654,6 +674,13 @@ public class StickerCategoriesListView extends RecyclerListView {
 
         public void set(EmojiCategory category, int index, boolean selected) {
             this.index = index;
+            if (!TextUtils.isEmpty(category.title)) {
+                setContentDescription(category.title);
+            } else if (!TextUtils.isEmpty(category.emojis)) {
+                setContentDescription(category.emojis);
+            } else {
+                setContentDescription(null);
+            }
             if (loadAnimator != null) {
                 loadAnimator.cancel();
                 loadAnimator = null;
@@ -749,19 +776,23 @@ public class StickerCategoriesListView extends RecyclerListView {
 
         private void updateSelectedT(float t) {
             selectedT = t;
-            setImageColor(
-                ColorUtils.blendARGB(
-                    getThemedColor(Theme.key_chat_emojiPanelIcon),
-                    getThemedColor(Theme.key_chat_emojiPanelIconSelected),
-                    selectedT
-                )
-            );
+            if (isGlassDesign) {
+                setImageColor(getGlassIconColor(AndroidUtilities.lerp(0.4f, 0.8f, selectedT)));
+            } else {
+                setImageColor(
+                        ColorUtils.blendARGB(
+                                getThemedColor(Theme.key_chat_emojiPanelIcon),
+                                getThemedColor(Theme.key_chat_emojiPanelIconSelected),
+                                selectedT
+                        )
+                );
+            }
             invalidate();
         }
 
         public void setImageColor(int color) {
             if (imageColor != color) {
-                setColorFilter(new PorterDuffColorFilter(imageColor = color, PorterDuff.Mode.MULTIPLY));
+                setColorFilter(new PorterDuffColorFilter(imageColor = color, PorterDuff.Mode.SRC_IN));
             }
         }
 
@@ -1011,6 +1042,16 @@ public class StickerCategoriesListView extends RecyclerListView {
                     onResult.run(false, null, 0L, true);
                 }
             });
+        }
+    }
+
+    @Override
+    public void updateColors() {
+        try {
+            selectedPaint.setColor(getThemedColor(Theme.key_listSelector));
+            invalidate();
+        } catch (Exception e) {
+            FileLog.e(e);
         }
     }
 }

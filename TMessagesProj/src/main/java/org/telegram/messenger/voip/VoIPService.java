@@ -8,6 +8,11 @@
 
 package org.telegram.messenger.voip;
 
+import org.telegram.messenger.broadcast.BroadcastController;
+import org.telegram.messenger.broadcast.RtmpStreamPlayer;
+import org.telegram.messenger.voip.broadcast.BroadcastListenerSession;
+import org.telegram.messenger.voip.broadcast.RtmpStreamVideoSinks;
+
 import static org.telegram.messenger.MessagesController.findUpdates;
 import static org.telegram.messenger.MessagesController.findUpdatesAndRemove;
 
@@ -118,10 +123,12 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.XiaomiUtilities;
+import org.telegram.messenger.utils.tlutils.TlUtils;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_update;
 import org.telegram.tgnet.Vector;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_phone;
@@ -140,9 +147,9 @@ import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.VoIPFeedbackActivity;
 import org.telegram.ui.VoIPFragment;
 import org.telegram.ui.VoIPPermissionActivity;
+import org.telegram.messenger.voip.render.TextureViewRenderer;
 import org.webrtc.VideoFrame;
 import org.webrtc.VideoSink;
-import org.webrtc.voiceengine.WebRtcAudioTrack;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -165,10 +172,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import top.qwq2333.nullgram.utils.PermissionUtils;
-
 @SuppressLint("NewApi")
-public class VoIPService extends Service implements SensorEventListener, AudioManager.OnAudioFocusChangeListener, VoIPController.ConnectionStateListener, NotificationCenter.NotificationCenterDelegate, VoIPServiceState {
+public class VoIPService extends Service implements SensorEventListener, AudioManager.OnAudioFocusChangeListener, NotificationCenter.NotificationCenterDelegate, VoIPServiceState {
 
 	public static final int CALL_MIN_LAYER = 65;
 
@@ -289,6 +294,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	private TLRPC.InputGroupCall joinConference;
 	private TLRPC.GroupCall joinConferenceCall;
 	private long[] inviteUsers;
+	private Boolean muteOnStart;
 
 	private int remoteVideoState = Instance.VIDEO_STATE_INACTIVE;
 	private TLRPC.TL_dataJSON myParams;
@@ -296,8 +302,19 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	private int[] mySource = new int[2];
 	private NativeInstance convertingVoip;
 	private NativeInstance[] tgVoip = new NativeInstance[2];
+
+	// Incoming signaling of the private call arrives on the update-processing thread (MessagesController), not the UI
+	// thread, as iOS delivers it on CallSessionManager's queue. The target is set once the native instance exists and
+	// cleared before that instance is stopped or handed over, both under signalingLock, so a delivery never reaches a
+	// stopped instance: the native holder is freed when stop() completes.
+	private final Object signalingLock = new Object();
+	private NativeInstance signalingTarget;
+	private long signalingTargetCallId;
+	// Data that arrives before the native instance exists is kept for it, as iOS's
+	// CallSessionManager.enqueuedSignalingData does, instead of being dropped.
+	private final ArrayList<TL_update.TL_updatePhoneCallSignalingData> pendingSignalingData = new ArrayList<>();
+	private static final int MAX_PENDING_SIGNALING_DATA = 256;
 	private long[] captureDevice = new long[2];
-	private boolean[] destroyCaptureDevice = {true, true};
 	private int[] videoState = {Instance.VIDEO_STATE_INACTIVE, Instance.VIDEO_STATE_INACTIVE};
 	public boolean isConverting() {
 		return convertingVoip != null;
@@ -380,7 +397,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	private int classGuid;
 	private volatile CountDownLatch groupCallBottomSheetLatch;
 
-	private HashMap<String, Integer> currentStreamRequestTimestamp = new HashMap<>();
 	public boolean micSwitching;
 
 	private Runnable afterSoundRunnable = new Runnable() {
@@ -394,10 +410,14 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			if (audioDeviceCallback != null) {
 				am.unregisterAudioDeviceCallback(audioDeviceCallback);
 			}
+			if (communicationDeviceListener != null) {
+				am.removeOnCommunicationDeviceChangedListener(communicationDeviceListener);
+				communicationDeviceListener = null;
+			}
 			if (!USE_CONNECTION_SERVICE && sharedInstance == null) {
 				if (isBtHeadsetConnected) {
-					am.stopBluetoothSco();
-					am.setBluetoothScoOn(false);
+					vam.stopBluetooth();
+					vam.setBluetoothOn(false);
 					bluetoothScoActive = false;
 					bluetoothScoConnecting = false;
 				}
@@ -451,6 +471,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	};
 
 	private AudioDeviceCallback audioDeviceCallback;
+	private AudioManager.OnCommunicationDeviceChangedListener communicationDeviceListener;
 
 	private BroadcastReceiver receiver = new BroadcastReceiver() {
 
@@ -462,11 +483,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					proximityWakelock.release();
 				}
 				if (isHeadsetPlugged) {
-					AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
 					VoipAudioManager vam = VoipAudioManager.get();
 					if (vam.isSpeakerphoneOn()) {
 						previousAudioOutput = 0;
-					} else if (am.isBluetoothScoOn()) {
+					} else if (vam.isBluetoothOn()) {
 						previousAudioOutput = 2;
 					} else {
 						previousAudioOutput = 1;
@@ -493,7 +513,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					FileLog.e("Bluetooth SCO state updated: " + state);
 				}
 				if (state == AudioManager.SCO_AUDIO_STATE_DISCONNECTED && isBtHeadsetConnected) {
-					if (!btAdapter.isEnabled() || !PermissionRequest.hasPermission(Manifest.permission.BLUETOOTH_CONNECT) || btAdapter.getProfileConnectionState(BluetoothProfile.HEADSET) != BluetoothProfile.STATE_CONNECTED) {
+					if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? VoipAudioManager.get().findBluetoothDevice() == null : (!btAdapter.isEnabled() || !PermissionRequest.hasPermission(Manifest.permission.BLUETOOTH_CONNECT) || btAdapter.getProfileConnectionState(BluetoothProfile.HEADSET) != BluetoothProfile.STATE_CONNECTED)) {
 						updateBluetoothHeadsetState(false);
 						return;
 					}
@@ -504,10 +524,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					fetchBluetoothDeviceName();
 					if (needSwitchToBluetoothAfterScoActivates) {
 						needSwitchToBluetoothAfterScoActivates = false;
-						AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
 						VoipAudioManager vam = VoipAudioManager.get();
 						vam.setSpeakerphoneOn(false);
-						am.setBluetoothScoOn(true);
+						vam.setBluetoothOn(true);
 					}
 				}
 				for (VoIPService.StateListener l : stateListeners) {
@@ -517,6 +536,16 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				String state = intent.getStringExtra(TelephonyManager.EXTRA_STATE);
 				if (TelephonyManager.EXTRA_STATE_OFFHOOK.equals(state)) {
 					hangUp();
+				}
+			} else if (AudioManager.RINGER_MODE_CHANGED_ACTION.equals(intent.getAction())) {
+				// the ringer mode is read once when the ringing starts: follow its changes while the call rings
+				if (currentState == STATE_WAITING_INCOMING && user != null) {
+					AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+					if (am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
+						stopRinging();
+					} else if (ringtonePlayer == null) {
+						startRingtoneAndVibration(user.id);
+					}
 				}
 			} else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
 				for (int i = 0; i< stateListeners.size(); i++) {
@@ -599,7 +628,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		@Override
 		protected void entryRemoved(boolean evicted, String key, ProxyVideoSink oldValue, ProxyVideoSink newValue) {
 			super.entryRemoved(evicted, key, oldValue, newValue);
-			tgVoip[CAPTURE_DEVICE_CAMERA].removeIncomingVideoOutput(oldValue.nativeInstance);
+			removeIncomingVideoOutput(oldValue);
 		}
 	};
 
@@ -647,7 +676,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					AndroidUtilities.runOnUIThread(() -> {
 						final TLRPC.GroupCallParticipant currentParticipant = waitingFrameParticipant.remove(endpointId);
 						final ProxyVideoSink proxyVideoSink = remoteSinks.get(endpointId);
-						if (proxyVideoSink != null && proxyVideoSink.target == thisSink) {
+						if (proxyVideoSink != null && proxyVideoSink.target == thisSink && proxyVideoSink.hasExtras()) {
+							proxyVideoSink.setTarget(null);
+						} else if (proxyVideoSink != null && proxyVideoSink.target == thisSink) {
 							proxyVideoSinkLruCache.put(endpointId, proxyVideoSink);
 							remoteSinks.remove(endpointId);
 							proxyVideoSink.setTarget(null);
@@ -685,6 +716,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	public static class ProxyVideoSink implements VideoSink {
 		private VideoSink target;
 		private VideoSink background;
+		// independent receivers (PiP) that the call UI's target / background switching never touches
+		private final ArrayList<VideoSink> extras = new ArrayList<>(1);
 
 		private long nativeInstance;
 
@@ -696,27 +729,55 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			if (background != null) {
 				background.onFrame(frame);
 			}
+			for (int i = 0; i < extras.size(); i++) {
+				extras.get(i).onFrame(frame);
+			}
+		}
+
+		synchronized void addExtra(VideoSink sink) {
+			if (!extras.contains(sink)) {
+				extras.add(sink);
+			}
+		}
+
+		synchronized void removeExtra(VideoSink sink) {
+			extras.remove(sink);
+		}
+
+		synchronized boolean hasExtras() {
+			return !extras.isEmpty();
+		}
+
+		/** Nothing receives its frames: no call UI renderer, no background, no PiP receiver. */
+		synchronized public boolean isUnused() {
+			return target == null && background == null && extras.isEmpty();
+		}
+
+		private static void setParentSink(VideoSink sink, VideoSink parent) {
+			if (sink instanceof TextureViewRenderer) {
+				((TextureViewRenderer) sink).setParentSink(parent);
+			}
 		}
 
 		synchronized public void setTarget(VideoSink newTarget) {
 			if (target != newTarget) {
 				if (target != null) {
-					target.setParentSink(null);
+					setParentSink(target, null);
 				}
 				target = newTarget;
 				if (target != null) {
-					target.setParentSink(this);
+					setParentSink(target, this);
 				}
 			}
 		}
 
 		synchronized public void setBackground(VideoSink newBackground) {
 			if (background != null) {
-				background.setParentSink(null);
+				setParentSink(background, null);
 			}
 			background = newBackground;
 			if (background != null) {
-				background.setParentSink(this);
+				setParentSink(background, this);
 			}
 		}
 
@@ -768,6 +829,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			throw new IllegalStateException("No account specified when starting VoIP service");
 		}
 		classGuid = ConnectionsManager.generateClassGuid();
+		// Opus DRED's weights, for this call if they arrive in time, else for the next one
+		OpusDred.prefetch(currentAccount);
 		long userID = intent.getLongExtra("user_id", 0);
 		long chatID = intent.getLongExtra("chat_id", 0);
 		createGroupCall = intent.getBooleanExtra("createGroupCall", false);
@@ -775,6 +838,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (joinConferenceBytes != null) {
 			SerializedData buffer = new SerializedData(joinConferenceBytes);
 			joinConference = TLRPC.InputGroupCall.TLdeserialize(buffer, buffer.readInt32(true), true);
+		}
+		if (intent.hasExtra("mute_on_start")) {
+			muteOnStart = intent.getBooleanExtra("mute_on_start", false);
 		}
 		byte[]
 			joinConferenceCallBytes = intent.getByteArrayExtra("joinConferenceCall");
@@ -873,13 +939,19 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		VoIPGroupNotification.hide(this);
 
 		if (joinConference != null) {
-			if (!PermissionRequest.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+			final boolean mic = MessagesController.getGlobalMainSettings().getBoolean("callmiconstart", true);
+			if (!mic) {
 				micMute = true;
-				PermissionRequest.requestPermission(Manifest.permission.RECORD_AUDIO, granted -> {
-					if (sharedInstance == null) return;
-					if (!granted) return;
-					setMicMute(false, false, true);
-				});
+			} else {
+				if (!PermissionRequest.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+					micMute = true;
+					PermissionRequest.requestPermission(Manifest.permission.RECORD_AUDIO, granted -> {
+						if (sharedInstance == null) return;
+						if (!granted) return;
+						setMicMute(false, false, true);
+						updateCurrentForegroundType();
+					});
+				}
 			}
 			startConferenceGroupCall(false, 0, null, false);
 			if (!isBtHeadsetConnected && !isHeadsetPlugged) {
@@ -1234,7 +1306,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 		if (!screencast && captureDevice[CAPTURE_DEVICE_CAMERA] != 0) {
 			tgVoip[CAPTURE_DEVICE_CAMERA].setupOutgoingVideoCreated(captureDevice[CAPTURE_DEVICE_CAMERA]);
-			destroyCaptureDevice[CAPTURE_DEVICE_CAMERA] = false;
 		} else {
 			tgVoip[CAPTURE_DEVICE_CAMERA].setupOutgoingVideo(localSink[CAPTURE_DEVICE_CAMERA], screencast ? 2 : (isFrontFaceCamera ? 1 : 0));
 		}
@@ -1259,8 +1330,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	public void createCaptureDevice(boolean screencast) {
 		if (screencast) {
 			gotMediaProjection = true;
-			updateCurrentForegroundType();
 		}
+		updateCurrentForegroundType();
 
 		int index = screencast ? CAPTURE_DEVICE_SCREEN : CAPTURE_DEVICE_CAMERA;
 		int deviceType;
@@ -1318,7 +1389,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				return;
 			}
 			tgVoip[index].setupOutgoingVideoCreated(captureDevice[index]);
-			destroyCaptureDevice[index] = false;
 			videoState[index] = Instance.VIDEO_STATE_ACTIVE;
 		}
 		if (micMute == micEnabled) {
@@ -1367,6 +1437,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	public void stopScreenCapture() {
+		gotMediaProjection = false;
+		updateCurrentForegroundType();
 		if (groupCall == null || videoState[CAPTURE_DEVICE_SCREEN] != Instance.VIDEO_STATE_ACTIVE) {
 			return;
 		}
@@ -1384,7 +1456,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 		mySource[CAPTURE_DEVICE_SCREEN] = 0;
 		tgVoip[CAPTURE_DEVICE_SCREEN] = null;
-		destroyCaptureDevice[CAPTURE_DEVICE_SCREEN] = true;
+		// the presentation instance keeps its own copy until it stops; this reference would keep the capture going
+		if (captureDevice[CAPTURE_DEVICE_SCREEN] != 0) {
+			NativeInstance.destroyVideoCapturer(captureDevice[CAPTURE_DEVICE_SCREEN]);
+		}
 		captureDevice[CAPTURE_DEVICE_SCREEN] = 0;
 		videoState[CAPTURE_DEVICE_SCREEN] = Instance.VIDEO_STATE_INACTIVE;
 		AccountInstance.getInstance(currentAccount).getNotificationCenter().postNotificationName(NotificationCenter.groupCallScreencastStateChanged);
@@ -1392,6 +1467,15 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 
 	public int getVideoState(boolean screencast) {
 		return videoState[screencast ? CAPTURE_DEVICE_SCREEN : CAPTURE_DEVICE_CAMERA];
+	}
+
+	/** The call's stream DC; the current DC when it is unknown (a request to DC 0 is never sent). */
+	private int getStreamDatacenterId() {
+		final ChatObject.Call call = groupCall;
+		if (call != null && call.call != null && (call.call.flags & 16) != 0 && call.call.stream_dc_id != 0) {
+			return call.call.stream_dc_id;
+		}
+		return Integer.MAX_VALUE;
 	}
 
 	public void setSinks(VideoSink local, VideoSink remote) {
@@ -1422,7 +1506,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	public ProxyVideoSink addRemoteSink(TLRPC.GroupCallParticipant participant, boolean screencast, VideoSink remote, VideoSink background) {
-		if (tgVoip[CAPTURE_DEVICE_CAMERA] == null) {
+		if (tgVoip[CAPTURE_DEVICE_CAMERA] == null && !isRtmpStreamCall()) {
 			return null;
 		}
 		String endpointId = screencast ? participant.presentationEndpoint : participant.videoEndpoint;
@@ -1431,6 +1515,14 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 		ProxyVideoSink sink = remoteSinks.get(endpointId);
 		if (sink != null && sink.target == remote) {
+			return sink;
+		}
+		if (sink != null && sink.hasExtras()) {
+			// the native output is alive for PiP: only switch the call UI's renderers
+			sink.setTarget(remote);
+			if (background != null) {
+				sink.setBackground(background);
+			}
 			return sink;
 		}
 		if (sink == null) {
@@ -1446,7 +1538,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			sink.setBackground(background);
 		}
 		remoteSinks.put(endpointId, sink);
-		sink.nativeInstance = tgVoip[CAPTURE_DEVICE_CAMERA].addIncomingVideoOutput(QUALITY_MEDIUM, endpointId, createSsrcGroups(screencast ? participant.presentation : participant.video), sink, DialogObject.getPeerDialogId(participant.peer));
+		sink.nativeInstance = addIncomingVideoOutput(endpointId, screencast ? participant.presentation : participant.video, sink, DialogObject.getPeerDialogId(participant.peer));
 		return sink;
 	}
 
@@ -1472,6 +1564,11 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (endpointId == null) {
 			return;
 		}
+		if ("unified".equals(endpointId) && isRtmpStreamCall()) {
+			return;
+		}
+		broadcastVideoCeilings.put(endpointId, full ? QUALITY_FULL : QUALITY_MEDIUM);
+		updateBroadcastVideoRequests();
 		if (full) {
 			tgVoip[CAPTURE_DEVICE_CAMERA].setVideoEndpointQuality(endpointId, QUALITY_FULL);
 		} else {
@@ -1480,16 +1577,66 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	public void removeRemoteSink(TLRPC.GroupCallParticipant participant, boolean presentation) {
-		if (presentation) {
-			ProxyVideoSink sink = remoteSinks.remove(participant.presentationEndpoint);
-			if (sink != null) {
-				tgVoip[CAPTURE_DEVICE_CAMERA].removeIncomingVideoOutput(sink.nativeInstance);
-			}
-		} else {
-			ProxyVideoSink sink = remoteSinks.remove(participant.videoEndpoint);
-			if (sink != null) {
-				tgVoip[CAPTURE_DEVICE_CAMERA].removeIncomingVideoOutput(sink.nativeInstance);
-			}
+		final String endpointId = presentation ? participant.presentationEndpoint : participant.videoEndpoint;
+		final ProxyVideoSink sink = remoteSinks.get(endpointId);
+		if (sink == null) {
+			return;
+		}
+		if (sink.hasExtras()) {
+			// still received by PiP: drop only the call UI's renderers, keep the native output
+			sink.setTarget(null);
+			sink.setBackground(null);
+			return;
+		}
+		remoteSinks.remove(endpointId);
+		removeIncomingVideoOutput(sink);
+	}
+
+	/**
+	 * Adds a receiver of the participant's video that lives independently of the call UI
+	 * (addRemoteSink / removeRemoteSink of the grid do not affect it).
+	 */
+	public boolean addExtraRemoteSink(TLRPC.GroupCallParticipant participant, boolean presentation, VideoSink sink) {
+		final String endpointId = presentation ? participant.presentationEndpoint : participant.videoEndpoint;
+		if (endpointId == null || tgVoip[CAPTURE_DEVICE_CAMERA] == null && !isRtmpStreamCall()) {
+			return false;
+		}
+		ProxyVideoSink proxy = remoteSinks.get(endpointId);
+		if (proxy == null) {
+			proxy = addRemoteSink(participant, presentation, null, null);
+		}
+		if (proxy == null) {
+			return false;
+		}
+		proxy.addExtra(sink);
+		return true;
+	}
+
+	/** Adds a receiver of the own camera that lives independently of the call UI's sinks (PiP). */
+	public void addExtraLocalSink(VideoSink sink) {
+		final ProxyVideoSink proxy = localSink[CAPTURE_DEVICE_CAMERA];
+		if (proxy != null) {
+			proxy.addExtra(sink);
+		}
+	}
+
+	public void removeExtraLocalSink(VideoSink sink) {
+		final ProxyVideoSink proxy = localSink[CAPTURE_DEVICE_CAMERA];
+		if (proxy != null) {
+			proxy.removeExtra(sink);
+		}
+	}
+
+	public void removeExtraRemoteSink(TLRPC.GroupCallParticipant participant, boolean presentation, VideoSink sink) {
+		final String endpointId = presentation ? participant.presentationEndpoint : participant.videoEndpoint;
+		final ProxyVideoSink proxy = remoteSinks.get(endpointId);
+		if (proxy == null) {
+			return;
+		}
+		proxy.removeExtra(sink);
+		if (proxy.isUnused()) {
+			remoteSinks.remove(endpointId);
+			removeIncomingVideoOutput(proxy);
 		}
 	}
 
@@ -1511,11 +1658,48 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		return currentState == STATE_HANGING_UP;
 	}
 
-	public void onSignalingData(TLRPC.TL_updatePhoneCallSignalingData data) {
-		if (user == null || tgVoip[CAPTURE_DEVICE_CAMERA] == null || tgVoip[CAPTURE_DEVICE_CAMERA].isGroup() || getCallID() != data.phone_call_id) {
-			return;
+	// Called on the update-processing thread.
+	public void onSignalingData(TL_update.TL_updatePhoneCallSignalingData data) {
+		synchronized (signalingLock) {
+			if (signalingTarget != null) {
+				if (signalingTargetCallId == data.phone_call_id) {
+					signalingTarget.onSignalingDataReceive(data.data);
+				}
+				return;
+			}
+			if (pendingSignalingData.size() < MAX_PENDING_SIGNALING_DATA) {
+				pendingSignalingData.add(data);
+			}
 		}
-		tgVoip[CAPTURE_DEVICE_CAMERA].onSignalingDataReceive(data.data);
+	}
+
+	// UI thread, right after the private call's native instance is created and its listeners are set.
+	private void attachSignalingTarget(NativeInstance instance, long callId) {
+		synchronized (signalingLock) {
+			signalingTarget = instance;
+			signalingTargetCallId = callId;
+			int delivered = 0;
+			for (int a = 0, size = pendingSignalingData.size(); a < size; a++) {
+				TL_update.TL_updatePhoneCallSignalingData data = pendingSignalingData.get(a);
+				if (data.phone_call_id == callId) {
+					instance.onSignalingDataReceive(data.data);
+					delivered++;
+				}
+			}
+			if (BuildVars.LOGS_ENABLED && !pendingSignalingData.isEmpty()) {
+				FileLog.d("delivered " + delivered + " of " + pendingSignalingData.size() + " signaling packets received before the call instance existed");
+			}
+			pendingSignalingData.clear();
+		}
+	}
+
+	// Before the private call's native instance is stopped or handed over to a conference.
+	private void detachSignalingTarget() {
+		synchronized (signalingLock) {
+			signalingTarget = null;
+			signalingTargetCallId = 0;
+			pendingSignalingData.clear();
+		}
 	}
 
 	public long getSelfId() {
@@ -1531,7 +1715,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 	}
 
-	public void onGroupCallParticipantsUpdate(TLRPC.TL_updateGroupCallParticipants update) {
+	public void onGroupCallParticipantsUpdate(TL_update.TL_updateGroupCallParticipants update) {
 		if (groupCall == null || groupCall.call.id != update.call.id) {
 			return;
 		}
@@ -1604,8 +1788,13 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				FileLog.e(e);
 			}
 		}
+		if (conference != null) {
+			groupCall.processGroupCallUpdate(call);
+		}
+
 		if ((currentState == STATE_WAIT_INIT || newModeStreaming != currentGroupModeStreaming) && myParams != null) {
-			if (tgVoip[CAPTURE_DEVICE_CAMERA] == null) {
+			final boolean engineless = tgVoip[CAPTURE_DEVICE_CAMERA] == null && isRtmpStreamCall();
+			if (tgVoip[CAPTURE_DEVICE_CAMERA] == null && !engineless) {
 				lastGroupCallUpdate = call;
 				return;
 			}
@@ -1615,15 +1804,197 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			currentGroupModeStreaming = newModeStreaming;
 			try {
 				if (newModeStreaming) {
-					tgVoip[CAPTURE_DEVICE_CAMERA].prepareForStream(groupCall.call != null && groupCall.call.rtmp_stream);
-				} else {
+					final boolean isRtmpStream = groupCall.call != null && groupCall.call.rtmp_stream;
+					if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
+						tgVoip[CAPTURE_DEVICE_CAMERA].prepareForStream(isRtmpStream);
+					}
+					if (isRtmpStream) {
+						startRtmpStreamPlayer();
+						if (tgVoip[CAPTURE_DEVICE_CAMERA] == null) {
+							// nothing else reports the connection of an engine-free stream
+							AndroidUtilities.runOnUIThread(() -> updateConnectionState(CAPTURE_DEVICE_CAMERA, 1, false));
+						}
+					} else if (broadcastListenerRejoining && broadcastListenerSession != null) {
+						broadcastListenerRejoining = false;
+						broadcastListenerSession.rejoined();
+					}
+				} else if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
 					tgVoip[CAPTURE_DEVICE_CAMERA].setJoinResponsePayload(myParams.data);
+				} else {
+					FileLog.e("engine-free stream answered with rtc");
 				}
 				dispatchStateChanged(STATE_WAIT_INIT_ACK);
 			} catch (Exception e) {
 				FileLog.e(e);
 			}
 		}
+	}
+
+	// An RTMP stream plays in the app's own player; tgcalls no longer plays broadcast.
+	private RtmpStreamPlayer rtmpStreamPlayer;
+	private RtmpStreamVideoSinks rtmpStreamVideoSinks;
+	private boolean rtmpStreamPlayerStarted;
+	private boolean rtmpStreamRejoining;
+	private static final long RTMP_STREAM_OUTPUT = Long.MIN_VALUE;
+
+	// Listener-format broadcast (a large group call heard as a listener) plays in a
+	// session of the app's own; the call's native audio core outputs it.
+	private BroadcastListenerSession broadcastListenerSession;
+	private boolean broadcastListenerRejoining;
+
+	private void onBroadcastStateChanged(boolean playing, boolean isUnified) {
+		if (isUnified || isRtmpStreamCall()) {
+			return;
+		}
+		if (playing) {
+			final NativeInstance instance = tgVoip[CAPTURE_DEVICE_CAMERA];
+			if (broadcastListenerSession != null || instance == null || groupCall == null) {
+				return;
+			}
+			final ChatObject.Call call = groupCall;
+			broadcastListenerSession = new BroadcastListenerSession(currentAccount, call.getInputGroupCall(), getStreamDatacenterId(), instance, () -> AndroidUtilities.runOnUIThread(() -> {
+				if (groupCall == call && tgVoip[CAPTURE_DEVICE_CAMERA] == instance) {
+					broadcastListenerRejoining = true;
+					createGroupInstance(CAPTURE_DEVICE_CAMERA, false, true);
+				}
+			}));
+			broadcastListenerSession.setNetworkClass(ApplicationLoader.isConnectedToWiFi());
+			updateBroadcastVideoRequests();
+			broadcastListenerSession.start();
+		} else {
+			stopBroadcastListenerSession();
+		}
+	}
+
+	// Broadcast tiles: the endpoints the UI has sinks for, a full-screen one up to full quality.
+	private final HashMap<String, Integer> broadcastVideoCeilings = new HashMap<>();
+
+	private void updateBroadcastVideoRequests() {
+		if (broadcastListenerSession == null) {
+			return;
+		}
+		final ArrayList<BroadcastController.VideoChannelRequest> requests = new ArrayList<>();
+		for (String endpointId : remoteSinks.keySet()) {
+			if ("unified".equals(endpointId)) {
+				continue;
+			}
+			final Integer ceiling = broadcastVideoCeilings.get(endpointId);
+			requests.add(new BroadcastController.VideoChannelRequest(endpointId, QUALITY_SMALL, ceiling != null ? ceiling : QUALITY_MEDIUM));
+		}
+		broadcastListenerSession.setRequestedVideoChannels(requests);
+	}
+
+	private void stopBroadcastListenerSession() {
+		if (broadcastListenerSession != null) {
+			broadcastListenerSession.stop();
+			broadcastListenerSession = null;
+		}
+		broadcastListenerRejoining = false;
+	}
+
+	private boolean isRtmpStreamCall() {
+		return groupCall != null && groupCall.call != null && groupCall.call.rtmp_stream;
+	}
+
+	private RtmpStreamPlayer getRtmpStreamPlayer() {
+		if (rtmpStreamPlayer == null && isRtmpStreamCall()) {
+			final ChatObject.Call call = groupCall;
+			// a stream is media, as configureDeviceForCall sets the device up for it: the media volume, not the call's
+			rtmpStreamPlayer = new RtmpStreamPlayer(currentAccount, call.getInputGroupCall(), getStreamDatacenterId(), false, new RtmpStreamPlayer.Listener() {
+				@Override
+				public void onStreamChannels(ArrayList<TL_phone.TL_groupCallStreamChannel> channels) {
+					// the stream's video tile is built from its channels
+					AndroidUtilities.runOnUIThread(() -> {
+						if (groupCall == call && !call.loadedRtmpStreamParticipant && !channels.isEmpty()) {
+							call.createRtmpStreamParticipant(channels);
+							call.loadedRtmpStreamParticipant = true;
+						}
+					});
+				}
+
+				@Override
+				public void onRejoinRequested() {
+					AndroidUtilities.runOnUIThread(() -> {
+						if (groupCall == call) {
+							rtmpStreamRejoining = true;
+							createGroupInstance(CAPTURE_DEVICE_CAMERA, false, true);
+						}
+					});
+				}
+			});
+			rtmpStreamPlayer.setNetworkClass(ApplicationLoader.isConnectedToWiFi());
+			// the call's tiles and PiP take WebRTC frames
+			rtmpStreamVideoSinks = new RtmpStreamVideoSinks();
+			rtmpStreamPlayer.setVideoOutput(rtmpStreamVideoSinks, null);
+		}
+		return rtmpStreamPlayer;
+	}
+
+	/**
+	 * The stream's screen takes the picture straight into its own Surface; null gives it
+	 * back to the sinks (the tiles and PiP). The output's Surface is no longer drawn into
+	 * once onDetached (may be null) runs.
+	 */
+	public void setRtmpStreamVideoOutput(RtmpStreamPlayer.VideoOutput output, Runnable onDetached) {
+		final RtmpStreamPlayer player = getRtmpStreamPlayer();
+		if (player == null) {
+			if (onDetached != null) {
+				onDetached.run();
+			}
+			return;
+		}
+		player.setVideoOutput(output != null ? output : rtmpStreamVideoSinks, onDetached);
+	}
+
+	private void startRtmpStreamPlayer() {
+		final RtmpStreamPlayer player = getRtmpStreamPlayer();
+		if (player == null) {
+			return;
+		}
+		if (!rtmpStreamPlayerStarted) {
+			rtmpStreamPlayerStarted = true;
+			player.start();
+		} else if (rtmpStreamRejoining) {
+			rtmpStreamRejoining = false;
+			player.rejoined();
+		}
+	}
+
+	private void releaseRtmpStreamPlayer() {
+		if (rtmpStreamPlayer != null) {
+			final RtmpStreamVideoSinks videoSinks = rtmpStreamVideoSinks;
+			rtmpStreamPlayer.release(videoSinks != null ? videoSinks::release : null);
+			rtmpStreamPlayer = null;
+			rtmpStreamVideoSinks = null;
+		}
+		rtmpStreamPlayerStarted = false;
+		rtmpStreamRejoining = false;
+	}
+
+	private long addIncomingVideoOutput(String endpointId, TLRPC.TL_groupCallParticipantVideo video, ProxyVideoSink sink, long userId) {
+		if ("unified".equals(endpointId) && isRtmpStreamCall()) {
+			if (getRtmpStreamPlayer() != null) {
+				rtmpStreamVideoSinks.addSink(sink);
+				return RTMP_STREAM_OUTPUT;
+			}
+		}
+		if (tgVoip[CAPTURE_DEVICE_CAMERA] == null) {
+			return 0;
+		}
+		final long output = tgVoip[CAPTURE_DEVICE_CAMERA].addIncomingVideoOutput(QUALITY_MEDIUM, endpointId, createSsrcGroups(video), sink, userId);
+		AndroidUtilities.runOnUIThread(this::updateBroadcastVideoRequests);
+		return output;
+	}
+
+	private void removeIncomingVideoOutput(ProxyVideoSink sink) {
+		if (sink.nativeInstance == RTMP_STREAM_OUTPUT) {
+			if (rtmpStreamVideoSinks != null) {
+				rtmpStreamVideoSinks.removeSink(sink);
+			}
+		} else if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
+			tgVoip[CAPTURE_DEVICE_CAMERA].removeIncomingVideoOutput(sink.nativeInstance);
+		}
+		AndroidUtilities.runOnUIThread(this::updateBroadcastVideoRequests);
 	}
 
 	public void onCallUpdated(TL_phone.PhoneCall phoneCall) {
@@ -1689,6 +2060,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				joinConference.slug = reason.slug;
 
 				stopRinging();
+				detachSignalingTarget();
 				if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
 					prevTrafficStats = null;
 					convertingVoip = tgVoip[CAPTURE_DEVICE_CAMERA];
@@ -1953,8 +2325,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					TLRPC.Updates updates = (TLRPC.Updates) response;
 					for (int a = 0; a < updates.updates.size(); a++) {
 						TLRPC.Update update = updates.updates.get(a);
-						if (update instanceof TLRPC.TL_updateGroupCall) {
-							TLRPC.TL_updateGroupCall updateGroupCall = (TLRPC.TL_updateGroupCall) update;
+						if (update instanceof TL_update.TL_updateGroupCall) {
+							TL_update.TL_updateGroupCall updateGroupCall = (TL_update.TL_updateGroupCall) update;
 							AndroidUtilities.runOnUIThread(() -> {
 								if (sharedInstance == null) {
 									return;
@@ -1989,7 +2361,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			configureDeviceForCall();
 			showNotification();
 			AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didStartedCall));
-			createGroupInstance(CAPTURE_DEVICE_CAMERA, false, true);
+			createFirstGroupInstance();
 		} else {
 			if (getSharedInstance() == null || groupCall == null) {
 				return;
@@ -2021,8 +2393,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					long selfId = getSelfId();
 					for (int a = 0, N = updates.updates.size(); a < N; a++) {
 						TLRPC.Update update = updates.updates.get(a);
-						if (update instanceof TLRPC.TL_updateGroupCallParticipants) {
-							TLRPC.TL_updateGroupCallParticipants updateGroupCallParticipants = (TLRPC.TL_updateGroupCallParticipants) update;
+						if (update instanceof TL_update.TL_updateGroupCallParticipants) {
+							TL_update.TL_updateGroupCallParticipants updateGroupCallParticipants = (TL_update.TL_updateGroupCallParticipants) update;
 							for (int b = 0, N2 = updateGroupCallParticipants.participants.size(); b < N2; b++) {
 								TLRPC.GroupCallParticipant participant = updateGroupCallParticipants.participants.get(b);
 								if (MessageObject.getPeerId(participant.peer) == selfId) {
@@ -2033,8 +2405,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 									break;
 								}
 							}
-						} else if (update instanceof TLRPC.TL_updateGroupCallConnection) {
-							TLRPC.TL_updateGroupCallConnection updateGroupCallConnection = (TLRPC.TL_updateGroupCallConnection) update;
+						} else if (update instanceof TL_update.TL_updateGroupCallConnection) {
+							TL_update.TL_updateGroupCallConnection updateGroupCallConnection = (TL_update.TL_updateGroupCallConnection) update;
 							if (!updateGroupCallConnection.presentation) {
 								myParams = updateGroupCallConnection.params;
 							}
@@ -2082,6 +2454,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		inviteUsersToConferenceVideo = video;
 		inviteUsersToConference = inviteUserIds;
 		stopRinging();
+		detachSignalingTarget();
 		if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
 			prevTrafficStats = null;
 			convertingVoip = tgVoip[CAPTURE_DEVICE_CAMERA];
@@ -2137,7 +2510,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					MessagesController.getInstance(currentAccount).putChats(updates.chats, false);
 
 					TLRPC.GroupCall groupCall1 = null;
-					for (TLRPC.TL_updateGroupCall u : findUpdatesAndRemove(updates, TLRPC.TL_updateGroupCall.class)) {
+					for (TL_update.TL_updateGroupCall u : findUpdatesAndRemove(updates, TL_update.TL_updateGroupCall.class)) {
 						groupCall1 = u.call;
 					}
 
@@ -2156,7 +2529,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					conference.inputGroupCall = new TLRPC.TL_inputGroupCall();
 					conference.inputGroupCall.id = groupCall1.id;
 					conference.inputGroupCall.access_hash = groupCall1.access_hash;
-					conference.groupCall = groupCall1;
+					conference.groupCall = TlUtils.applyGroupCallUpdate(conference.groupCall, groupCall1);
 					startConferenceGroupCall(false, 0, null, false);
 					if (inviteUsersToConference != null) {
 						for (long userId : inviteUsersToConference) {
@@ -2267,14 +2640,11 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				captureDevice[CAPTURE_DEVICE_SCREEN] = captureDevice[CAPTURE_DEVICE_CAMERA];
 				captureDevice[CAPTURE_DEVICE_CAMERA] = 0;
 
-				destroyCaptureDevice[CAPTURE_DEVICE_SCREEN] = true; // destroyCaptureDevice[CAPTURE_DEVICE_CAMERA];
-				destroyCaptureDevice[CAPTURE_DEVICE_CAMERA] = true;
-
 				setVideoState(true, videoState[CAPTURE_DEVICE_CAMERA]);
 				setVideoState(false, Instance.VIDEO_STATE_INACTIVE);
 				videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_INACTIVE;
 			}
-			createGroupInstance(CAPTURE_DEVICE_CAMERA, false, true);
+			createFirstGroupInstance();
 
 			if (inviteUsers != null) {
 				for (long userId : inviteUsers) {
@@ -2323,19 +2693,19 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 						TLRPC.Updates updates = (TLRPC.Updates) response;
 						long selfId = getSelfId();
 
-						final ArrayList<TLRPC.TL_updateGroupCallChainBlocks> blockUpdates = findUpdatesAndRemove(updates, TLRPC.TL_updateGroupCallChainBlocks.class);
+						final ArrayList<TL_update.TL_updateGroupCallChainBlocks> blockUpdates = findUpdatesAndRemove(updates, TL_update.TL_updateGroupCallChainBlocks.class);
 
-						for (TLRPC.TL_updateGroupCall upd : findUpdates(updates, TLRPC.TL_updateGroupCall.class)) {
+						for (TL_update.TL_updateGroupCall upd : findUpdates(updates, TL_update.TL_updateGroupCall.class)) {
 							final TLRPC.GroupCall groupCall1 = upd.call;
 							if (groupCall != null) {
 								groupCall.setCall(AccountInstance.getInstance(currentAccount), 0, groupCall1);
 							}
 							if (conference != null) {
-								conference.groupCall = groupCall1;
+								conference.groupCall = TlUtils.applyGroupCallUpdate(conference.groupCall, groupCall1);
 							}
 						}
 
-						for (TLRPC.TL_updateGroupCallParticipants upd : findUpdates(updates, TLRPC.TL_updateGroupCallParticipants.class)) {
+						for (TL_update.TL_updateGroupCallParticipants upd : findUpdates(updates, TL_update.TL_updateGroupCallParticipants.class)) {
 							for (int b = 0, N2 = upd.participants.size(); b < N2; b++) {
 								TLRPC.GroupCallParticipant participant = upd.participants.get(b);
 								if (MessageObject.getPeerId(participant.peer) == selfId) {
@@ -2348,7 +2718,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 							}
 						}
 
-						for (TLRPC.TL_updateGroupCallConnection upd : findUpdates(updates, TLRPC.TL_updateGroupCallConnection.class)) {
+						for (TL_update.TL_updateGroupCallConnection upd : findUpdates(updates, TL_update.TL_updateGroupCallConnection.class)) {
 							if (!upd.presentation) {
 								myParams = upd.params;
 							}
@@ -2358,7 +2728,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 						AndroidUtilities.runOnUIThread(() -> {
 							if (conference == null) return;
 							conference.joined();
-							for (TLRPC.TL_updateGroupCallChainBlocks upd : blockUpdates) {
+							for (TL_update.TL_updateGroupCallChainBlocks upd : blockUpdates) {
 								conference.applyUpdate(0, upd, true, null);
 							}
 							conference.forcePoll();
@@ -2413,25 +2783,25 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 													MessagesController.getInstance(currentAccount).processUpdates(updates2, false);
 													AndroidUtilities.runOnUIThread(() -> {
 														int msg_id = 0;
-														if (updates2.update instanceof TLRPC.TL_updateNewMessage) {
-															final TLRPC.TL_updateNewMessage updateNewMessage = (TLRPC.TL_updateNewMessage) updates2.update;
+														if (updates2.update instanceof TL_update.TL_updateNewMessage) {
+															final TL_update.TL_updateNewMessage updateNewMessage = (TL_update.TL_updateNewMessage) updates2.update;
 															if (updateNewMessage.message != null && updateNewMessage.message.action instanceof TLRPC.TL_messageActionConferenceCall) {
 																msg_id = updateNewMessage.message.id;
 															}
-														} else if (updates2.update instanceof TLRPC.TL_updateMessageID) {
-															final TLRPC.TL_updateMessageID u = (TLRPC.TL_updateMessageID) updates2.update;
+														} else if (updates2.update instanceof TL_update.TL_updateMessageID) {
+															final TL_update.TL_updateMessageID u = (TL_update.TL_updateMessageID) updates2.update;
 															msg_id = u.id;
 														} else if (updates2.updates != null) {
 															for (int i = 0; i < updates2.updates.size(); ++i) {
 																final TLRPC.Update u = updates2.updates.get(i);
-																if (u instanceof TLRPC.TL_updateNewMessage) {
-																	final TLRPC.TL_updateNewMessage updateNewMessage = (TLRPC.TL_updateNewMessage) u;
+																if (u instanceof TL_update.TL_updateNewMessage) {
+																	final TL_update.TL_updateNewMessage updateNewMessage = (TL_update.TL_updateNewMessage) u;
 																	if (updateNewMessage.message != null && updateNewMessage.message.action instanceof TLRPC.TL_messageActionConferenceCall) {
 																		msg_id = updateNewMessage.message.id;
 																		break;
 																	}
-																} else if (u instanceof TLRPC.TL_updateMessageID) {
-																	msg_id = ((TLRPC.TL_updateMessageID) u).id;
+																} else if (u instanceof TL_update.TL_updateMessageID) {
+																	msg_id = ((TL_update.TL_updateMessageID) u).id;
 																	break;
 																}
 															}
@@ -2507,25 +2877,25 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 											MessagesController.getInstance(currentAccount).processUpdates(updates2, false);
 											AndroidUtilities.runOnUIThread(() -> {
 												int msg_id = 0;
-												if (updates2.update instanceof TLRPC.TL_updateNewMessage) {
-													final TLRPC.TL_updateNewMessage updateNewMessage = (TLRPC.TL_updateNewMessage) updates2.update;
+												if (updates2.update instanceof TL_update.TL_updateNewMessage) {
+													final TL_update.TL_updateNewMessage updateNewMessage = (TL_update.TL_updateNewMessage) updates2.update;
 													if (updateNewMessage.message != null && updateNewMessage.message.action instanceof TLRPC.TL_messageActionConferenceCall) {
 														msg_id = updateNewMessage.message.id;
 													}
-												} else if (updates2.update instanceof TLRPC.TL_updateMessageID) {
-													final TLRPC.TL_updateMessageID u = (TLRPC.TL_updateMessageID) updates2.update;
+												} else if (updates2.update instanceof TL_update.TL_updateMessageID) {
+													final TL_update.TL_updateMessageID u = (TL_update.TL_updateMessageID) updates2.update;
 													msg_id = u.id;
 												} else if (updates2.updates != null) {
 													for (int i = 0; i < updates2.updates.size(); ++i) {
 														final TLRPC.Update u = updates2.updates.get(i);
-														if (u instanceof TLRPC.TL_updateNewMessage) {
-															final TLRPC.TL_updateNewMessage updateNewMessage = (TLRPC.TL_updateNewMessage) u;
+														if (u instanceof TL_update.TL_updateNewMessage) {
+															final TL_update.TL_updateNewMessage updateNewMessage = (TL_update.TL_updateNewMessage) u;
 															if (updateNewMessage.message != null && updateNewMessage.message.action instanceof TLRPC.TL_messageActionConferenceCall) {
 																msg_id = updateNewMessage.message.id;
 																break;
 															}
-														} else if (u instanceof TLRPC.TL_updateMessageID) {
-															msg_id = ((TLRPC.TL_updateMessageID) u).id;
+														} else if (u instanceof TL_update.TL_updateMessageID) {
+															msg_id = ((TL_update.TL_updateMessageID) u).id;
 															break;
 														}
 													}
@@ -2593,7 +2963,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 								BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
 								if (lastFragment != null) {
 									BulletinFactory.of(lastFragment)
-										.createSimpleBulletin(R.raw.linkbroken, getString(R.string.ConferenceClosed))
+										.createSimpleBulletin(R.raw.linkbroken, LocaleController.getString(R.string.ConferenceClosed))
 										.show()
 										.hideAfterBottomSheet = false;
 								}
@@ -2665,13 +3035,13 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 						long selfId = getSelfId();
 						for (int a = 0, N = updates.updates.size(); a < N; a++) {
 							TLRPC.Update update = updates.updates.get(a);
-							if (update instanceof TLRPC.TL_updateGroupCallConnection) {
-								TLRPC.TL_updateGroupCallConnection updateGroupCallConnection = (TLRPC.TL_updateGroupCallConnection) update;
+							if (update instanceof TL_update.TL_updateGroupCallConnection) {
+								TL_update.TL_updateGroupCallConnection updateGroupCallConnection = (TL_update.TL_updateGroupCallConnection) update;
 								if (updateGroupCallConnection.presentation) {
 									tgVoip[CAPTURE_DEVICE_SCREEN].setJoinResponsePayload(updateGroupCallConnection.params.data);
 								}
-							} else if (update instanceof TLRPC.TL_updateGroupCallParticipants) {
-								TLRPC.TL_updateGroupCallParticipants updateGroupCallParticipants = (TLRPC.TL_updateGroupCallParticipants) update;
+							} else if (update instanceof TL_update.TL_updateGroupCallParticipants) {
+								TL_update.TL_updateGroupCallParticipants updateGroupCallParticipants = (TL_update.TL_updateGroupCallParticipants) update;
 								for (int b = 0, N2 = updateGroupCallParticipants.participants.size(); b < N2; b++) {
 									TLRPC.GroupCallParticipant participant = updateGroupCallParticipants.participants.get(b);
 									if (MessageObject.getPeerId(participant.peer) == selfId) {
@@ -2876,6 +3246,23 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 	}
 
+	// The first join of a group call: like iOS, it waits up to 2 s for Opus DRED's weights (OpusDred), at once when they
+	// are there. A call hung up meanwhile creates nothing; later re-creations never wait. Another path that creates the
+	// instance during the wait (a join-as change, a new invite hash) creates it without DRED, and this one then does
+	// nothing.
+	private void createFirstGroupInstance() {
+		if (isRtmpStreamCall()) {
+			createGroupInstance(CAPTURE_DEVICE_CAMERA, false, true);
+			return;
+		}
+		OpusDred.whenReadyForGroupCall(currentAccount, () -> {
+			if (sharedInstance != this || tgVoip[CAPTURE_DEVICE_CAMERA] != null || currentState == STATE_ENDED || currentState == STATE_HANGING_UP) {
+				return;
+			}
+			createGroupInstance(CAPTURE_DEVICE_CAMERA, false, true);
+		});
+	}
+
 	private void createGroupInstance(int type, boolean switchAccount, boolean isFirst) {
 		if (switchAccount) {
 			mySource[type] = 0;
@@ -2888,6 +3275,13 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			wasConnected = false;
 		} else if (!wasConnected) {
 			reconnectScreenCapture = true;
+			return;
+		}
+		if (type == CAPTURE_DEVICE_CAMERA && tgVoip[type] == null && isRtmpStreamCall()) {
+			// an RTMP stream never reaches the engine: the stream's player runs alone
+			final int ssrc = (Utilities.random.nextInt() & 0x7fffffff) | 1;
+			// the join payload other clients send for a stream: an ssrc and nothing else
+			startGroupCall(ssrc, "{\"fingerprints\": [], \"ufrag\": \"\", \"pwd\": \"\", \"ssrc\": " + ssrc + ", \"ssrc-groups\": []}", true);
 			return;
 		}
 		boolean created = false;
@@ -2956,93 +3350,12 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					}
 					broadcastUnknownParticipants(taskPtr, unknown);
 				});
-			}, (timestamp, duration, videoChannel, quality) -> {
-				if (type != CAPTURE_DEVICE_CAMERA) {
-					return;
-				}
-				TLRPC.TL_upload_getFile req = new TLRPC.TL_upload_getFile();
-				req.limit = 128 * 1024;
-				TLRPC.TL_inputGroupCallStream inputGroupCallStream = new TLRPC.TL_inputGroupCallStream();
-				inputGroupCallStream.call = groupCall.getInputGroupCall();
-				inputGroupCallStream.time_ms = timestamp;
-				if (duration == 500) {
-					inputGroupCallStream.scale = 1;
-				}
-				if (videoChannel != 0) {
-					inputGroupCallStream.flags |= 1;
-					inputGroupCallStream.video_channel = videoChannel;
-					inputGroupCallStream.video_quality = quality;
-				}
-				req.location = inputGroupCallStream;
-				String key = videoChannel == 0 ? ("" + timestamp) : (videoChannel + "_" + timestamp + "_" + quality);
-				int reqId = AccountInstance.getInstance(currentAccount).getConnectionsManager().sendRequest(req, (response, error, responseTime) -> {
-					AndroidUtilities.runOnUIThread(() -> currentStreamRequestTimestamp.remove(key));
-					if (tgVoip[type] == null) {
-						return;
-					}
-					if (response != null) {
-						TLRPC.TL_upload_file res = (TLRPC.TL_upload_file) response;
-						tgVoip[type].onStreamPartAvailable(timestamp, res.bytes.buffer, res.bytes.limit(), responseTime, videoChannel, quality);
-					} else {
-						if ("GROUPCALL_JOIN_MISSING".equals(error.text)) {
-							AndroidUtilities.runOnUIThread(() -> createGroupInstance(type, false, true));
-						} else {
-							int status;
-							if ("TIME_TOO_BIG".equals(error.text) || error.text.startsWith("FLOOD_WAIT")) {
-								status = 0;
-							} else {
-								status = -1;
-							}
-							tgVoip[type].onStreamPartAvailable(timestamp, null, status, responseTime, videoChannel, quality);
-						}
-					}
-				}, ConnectionsManager.RequestFlagFailOnServerErrorsExceptFloodWait, ConnectionsManager.ConnectionTypeDownload, groupCall.call.stream_dc_id);
-				AndroidUtilities.runOnUIThread(() -> currentStreamRequestTimestamp.put(key, reqId));
-			}, (timestamp, duration, videoChannel, quality) -> {
-				if (type != CAPTURE_DEVICE_CAMERA) {
-					return;
-				}
-				AndroidUtilities.runOnUIThread(() -> {
-					String key = videoChannel == 0 ? ("" + timestamp) : (videoChannel + "_" + timestamp + "_" + quality);
-					Integer reqId = currentStreamRequestTimestamp.get(key);
-					if (reqId != null) {
-						AccountInstance.getInstance(currentAccount).getConnectionsManager().cancelRequest(reqId, true);
-						currentStreamRequestTimestamp.remove(key);
-					}
-				});
-			}, taskPtr -> {
-				if (groupCall != null && groupCall.call != null && groupCall.call.rtmp_stream) {
-					TL_phone.getGroupCallStreamChannels req = new TL_phone.getGroupCallStreamChannels();
-					req.call = groupCall.getInputGroupCall();
-					if (groupCall == null || groupCall.call == null || tgVoip[type] == null) {
-						if (tgVoip[type] != null) {
-							tgVoip[type].onRequestTimeComplete(taskPtr, 0);
-						}
-						return;
-					}
-					ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error, responseTime) -> {
-						long currentTime = 0;
-						if (error == null) {
-							TL_phone.groupCallStreamChannels res = (TL_phone.groupCallStreamChannels) response;
-							if (!res.channels.isEmpty()) {
-								currentTime = res.channels.get(0).last_timestamp_ms;
-							}
-							if (!groupCall.loadedRtmpStreamParticipant) {
-								groupCall.createRtmpStreamParticipant(res.channels);
-								groupCall.loadedRtmpStreamParticipant = true;
-							}
-						}
-						if (tgVoip[type] != null) {
-							tgVoip[type].onRequestTimeComplete(taskPtr, currentTime);
-						}
-					}, ConnectionsManager.RequestFlagFailOnServerErrorsExceptFloodWait, ConnectionsManager.ConnectionTypeDownload, groupCall.call.stream_dc_id);
-				} else {
-					if (tgVoip[type] != null) {
-						tgVoip[type].onRequestTimeComplete(taskPtr, ConnectionsManager.getInstance(currentAccount).getCurrentTimeMillis());
-					}
-				}
-			}, conference != null);
+			}, conference != null, type == CAPTURE_DEVICE_SCREEN ? CallAudioDevice.MODE_LEGACY : CallAudioDevice.getMode(currentAccount), GroupCallEngine.isReference(currentAccount),
+				type == CAPTURE_DEVICE_SCREEN ? OpusDred.GroupSettings.NONE : OpusDred.forGroupCall(currentAccount));
 			tgVoip[type].setOnStateUpdatedListener((state, inTransition) -> updateConnectionState(type, state, inTransition));
+			if (type == CAPTURE_DEVICE_CAMERA) {
+				tgVoip[type].setBroadcastStateCallback((playing, isUnified) -> AndroidUtilities.runOnUIThread(() -> onBroadcastStateChanged(playing, isUnified)));
+			}
 //			if (captureDevice[type] != 0 && type == 0 && convertingVoip != null && convertingVoip.hasVideoCapturer()) {
 //				tgVoip[type].setupOutgoingVideoCreated(captureDevice[type]);
 //			}
@@ -3050,9 +3363,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		tgVoip[type].resetGroupInstance(!created, false);
 		if (conference != null && conference.getCallId() != -1) {
 			tgVoip[type].setConferenceCallId(conference.getCallId());
-		}
-		if (captureDevice[type] != 0) {
-			destroyCaptureDevice[type] = false;
 		}
 		if (type == CAPTURE_DEVICE_CAMERA) {
 			dispatchStateChanged(STATE_WAIT_INIT);
@@ -3317,6 +3627,13 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	public void setParticipantVolume(TLRPC.GroupCallParticipant participant, int volume) {
+		if (tgVoip[CAPTURE_DEVICE_CAMERA] == null) {
+			// an engine-free RTMP stream: its one participant is the stream's player
+			if (rtmpStreamPlayer != null) {
+				rtmpStreamPlayer.setVolume(volume / 10000f);
+			}
+			return;
+		}
 		tgVoip[CAPTURE_DEVICE_CAMERA].setVolume(participant.source, volume / 10000.0);
 		if (participant.presentation != null && participant.presentation.audio_source != 0) {
 			tgVoip[CAPTURE_DEVICE_CAMERA].setVolume(participant.presentation.audio_source, volume / 10000.0);
@@ -3370,7 +3687,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					hashes.remove(oldest);
 				}
 			}
-			nprefs.edit().putStringSet("calls_access_hashes", hashes).commit();
+			nprefs.edit().putStringSet("calls_access_hashes", hashes).apply();
 
 			boolean sysAecAvailable = false, sysNsAvailable = false;
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
@@ -3428,20 +3745,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				AndroidUtilities.runOnUIThread(() -> Toast.makeText(VoIPService.this, "This call uses TCP which will degrade its quality.", Toast.LENGTH_SHORT).show());
 			}
 
-			// proxy
-			Instance.Proxy proxy = null;
-			if (preferences.getBoolean("proxy_enabled", false) && preferences.getBoolean("proxy_enabled_calls", false)) {
-				final String server = preferences.getString("proxy_ip", null);
-				final String secret = preferences.getString("proxy_secret", null);
-				if (!TextUtils.isEmpty(server) && TextUtils.isEmpty(secret)) {
-					proxy = new Instance.Proxy(server, preferences.getInt("proxy_port", 0), preferences.getString("proxy_user", null), preferences.getString("proxy_pass", null));
-				}
-			}
-
 			// encryption key
 			final Instance.EncryptionKey encryptionKey = new Instance.EncryptionKey(authKey, isOutgoing);
 
-			boolean newAvailable = "2.7.7".compareTo(privateCall.protocol.library_versions.get(0)) <= 0;
+			boolean newAvailable = compareLibraryVersions(privateCall.protocol.library_versions.get(0), "2.7.7") >= 0;
 			if (captureDevice[CAPTURE_DEVICE_CAMERA] != 0 && !newAvailable) {
 				NativeInstance.destroyVideoCapturer(captureDevice[CAPTURE_DEVICE_CAMERA]);
 				captureDevice[CAPTURE_DEVICE_CAMERA] = 0;
@@ -3456,13 +3763,15 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				}
 			}
 			// init
-			tgVoip[CAPTURE_DEVICE_CAMERA] = Instance.makeInstance(privateCall.protocol.library_versions.get(0), config, persistentStateFilePath, endpoints, proxy, getNetworkType(), encryptionKey, remoteSink[CAPTURE_DEVICE_CAMERA], captureDevice[CAPTURE_DEVICE_CAMERA], (uids, levels, voice) -> {
+			NativeInstance.setOwnAudioLevelMeter(true);
+			tgVoip[CAPTURE_DEVICE_CAMERA] = Instance.makeInstance(privateCall.protocol.library_versions.get(0), config, persistentStateFilePath, endpoints, null, getNetworkType(), encryptionKey, remoteSink[CAPTURE_DEVICE_CAMERA], captureDevice[CAPTURE_DEVICE_CAMERA], (uids, levels, voice) -> {
 				if (sharedInstance == null || privateCall == null) {
 					return;
 				}
-				NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.webRtcMicAmplitudeEvent, levels[0]);
+				// tgcalls gives the peer's level only: the own one is measured on the recorded samples
+				NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.webRtcMicAmplitudeEvent, Math.max(levels[0], NativeInstance.getOwnAudioLevel()));
 				NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.webRtcSpeakerAmplitudeEvent, levels[1]);
-			});
+			}, CallAudioDevice.getMode(currentAccount), OpusDred.weightsForPrivateCall(currentAccount));
 			tgVoip[CAPTURE_DEVICE_CAMERA].setOnStateUpdatedListener(this::onConnectionStateChanged);
 			tgVoip[CAPTURE_DEVICE_CAMERA].setOnSignalBarsUpdatedListener(this::onSignalBarCountChanged);
 			tgVoip[CAPTURE_DEVICE_CAMERA].setOnSignalDataListener(this::onSignalingData);
@@ -3477,6 +3786,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				}
 			}));
 			tgVoip[CAPTURE_DEVICE_CAMERA].setMuteMicrophone(micMute);
+			attachSignalingTarget(tgVoip[CAPTURE_DEVICE_CAMERA], privateCall.id);
 
 			if (newAvailable != isVideoAvailable) {
 				isVideoAvailable = newAvailable;
@@ -3485,7 +3795,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					l.onVideoAvailableChange(isVideoAvailable);
 				}
 			}
-			destroyCaptureDevice[CAPTURE_DEVICE_CAMERA] = false;
 
 			AndroidUtilities.runOnUIThread(new Runnable() {
 				@Override
@@ -3797,12 +4106,11 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				systemCallConnection.setAudioRoute(systemCallConnection.getCallAudioState().getRoute() == CallAudioState.ROUTE_BLUETOOTH ? CallAudioState.ROUTE_WIRED_OR_EARPIECE : CallAudioState.ROUTE_BLUETOOTH);
 			}
 		} else if (audioConfigured && !USE_CONNECTION_SERVICE) {
-			AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
 			VoipAudioManager vam = VoipAudioManager.get();
 			if (hasEarpiece()) {
 				vam.setSpeakerphoneOn(!vam.isSpeakerphoneOn());
 			} else {
-				am.setBluetoothScoOn(!am.isBluetoothScoOn());
+				vam.setBluetoothOn(!vam.isBluetoothOn());
 			}
 			vam.isBluetoothAndSpeakerOnAsync((isBluetoothOn, isSpeakerOn) -> {
 				updateOutputGainControlState();
@@ -3823,7 +4131,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (BuildVars.LOGS_ENABLED) {
 			FileLog.d("setAudioOutput " + which);
 		}
-		AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
 		VoipAudioManager vam = VoipAudioManager.get();
 		if (USE_CONNECTION_SERVICE && systemCallConnection != null) {
 			switch (which) {
@@ -3843,12 +4150,12 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					if (!bluetoothScoActive) {
 						needSwitchToBluetoothAfterScoActivates = true;
 						try {
-							am.startBluetoothSco();
+							vam.startBluetooth();
 						} catch (Throwable e) {
 							FileLog.e(e);
 						}
 					} else {
-						am.setBluetoothScoOn(true);
+						vam.setBluetoothOn(true);
 						vam.setSpeakerphoneOn(false);
 					}
 					audioRouteToSet = AUDIO_ROUTE_BLUETOOTH;
@@ -3856,22 +4163,22 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				case 1:
 					needSwitchToBluetoothAfterScoActivates = false;
 					if (bluetoothScoActive || bluetoothScoConnecting) {
-						am.stopBluetoothSco();
+						vam.stopBluetooth();
 						bluetoothScoActive = false;
 						bluetoothScoConnecting = false;
 					}
 					vam.setSpeakerphoneOn(false);
-					am.setBluetoothScoOn(false);
+					vam.setBluetoothOn(false);
 					audioRouteToSet = AUDIO_ROUTE_EARPIECE;
 					break;
 				case 0:
 					needSwitchToBluetoothAfterScoActivates = false;
 					if (bluetoothScoActive || bluetoothScoConnecting) {
-						am.stopBluetoothSco();
+						vam.stopBluetooth();
 						bluetoothScoActive = false;
 						bluetoothScoConnecting = false;
 					}
-					am.setBluetoothScoOn(false);
+					vam.setBluetoothOn(false);
 					vam.setSpeakerphoneOn(true);
 					audioRouteToSet = AUDIO_ROUTE_SPEAKER;
 					break;
@@ -3903,9 +4210,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			int route = systemCallConnection.getCallAudioState().getRoute();
 			return hasEarpiece() ? route == CallAudioState.ROUTE_SPEAKER : route == CallAudioState.ROUTE_BLUETOOTH;
 		} else if (audioConfigured && !USE_CONNECTION_SERVICE) {
-			AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
 			VoipAudioManager vam = VoipAudioManager.get();
-			return hasEarpiece() ? vam.isSpeakerphoneOn() : am.isBluetoothScoOn();
+			return hasEarpiece() ? vam.isSpeakerphoneOn() : vam.isBluetoothOn();
 		}
 		return speakerphoneStateToSet;
 	}
@@ -3926,9 +4232,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			return audioRouteToSet;
 		}
 		if (audioConfigured) {
-			AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
 			VoipAudioManager vam = VoipAudioManager.get();
-			if (am.isBluetoothScoOn()) {
+			if (vam.isBluetoothOn()) {
 				return AUDIO_ROUTE_BLUETOOTH;
 			} else if (vam.isSpeakerphoneOn()) {
 				return AUDIO_ROUTE_SPEAKER;
@@ -3980,7 +4285,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			builder.setSmallIcon(isMicMute() ? R.drawable.voicechat_muted : R.drawable.voicechat_active);
 		} else {
 			builder.setContentTitle(LocaleController.getString(R.string.VoipOutgoingCall));
-			builder.setSmallIcon(R.drawable.ic_call);
+			builder.setSmallIcon(R.drawable.call);
             builder.setOngoing(true);
 		}
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
@@ -4012,20 +4317,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			builder.setLargeIcon(photo);
 		}
 		try {
-			if (foregroundStarted) {
-				try {
-					stopForeground(true);
-				} catch (Exception e) {
-					FileLog.e(e);
-				}
-			}
+			startForegroundWithType(ID_ONGOING_CALL_NOTIFICATION, builder.getNotification());
 			foregroundStarted = true;
-			if (Build.VERSION.SDK_INT >= 33) {
-				startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = builder.getNotification(), lastForegroundType = getCurrentForegroundType());
-			} else {
-				startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = builder.getNotification());
-			}
 		} catch (Exception e) {
+			FileLog.e(e);
 			if (photo != null && e instanceof IllegalArgumentException) {
 				showNotification(name, null);
 			}
@@ -4053,14 +4348,12 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					}
 				});
 				ringtonePlayer.setLooping(true);
-				if (isHeadsetPlugged) {
-					ringtonePlayer.setAudioStreamType(AudioManager.STREAM_VOICE_CALL);
-				} else {
-					ringtonePlayer.setAudioStreamType(AudioManager.STREAM_RING);
-					if (!USE_CONNECTION_SERVICE) {
-						int focusResult = am.requestAudioFocus(this, AudioManager.STREAM_RING, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
-						hasAudioFocus = focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-					}
+				final int ringStream = isHeadsetPlugged ? AudioManager.STREAM_VOICE_CALL : AudioManager.STREAM_RING;
+				ringtonePlayer.setAudioStreamType(ringStream);
+				if (!USE_CONNECTION_SERVICE) {
+					// with a headset too, or the music keeps playing over the ringtone
+					int focusResult = am.requestAudioFocus(this, ringStream, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+					hasAudioFocus = focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
 				}
 				try {
 					String notificationUri;
@@ -4156,17 +4449,18 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		Arrays.fill(mySource, 0);
 		cancelGroupCheckShortPoll();
 		AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didEndCall));
+		detachSignalingTarget();
 		if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
 			StatsController.getInstance(currentAccount).incrementTotalCallsTime(getStatsNetworkType(), (int) (getCallDuration() / 1000) % 5);
 			onTgVoipPreStop();
 			if (tgVoip[CAPTURE_DEVICE_CAMERA].isGroup()) {
 				NativeInstance instance = tgVoip[CAPTURE_DEVICE_CAMERA];
+				// the listener session stops before the engine: its native calls need the call alive
+				stopBroadcastListenerSession();
 				Utilities.globalQueue.postRunnable(instance::stopGroup);
-				for (HashMap.Entry<String, Integer> entry : currentStreamRequestTimestamp.entrySet()) {
-					AccountInstance.getInstance(currentAccount).getConnectionsManager().cancelRequest(entry.getValue(), true);
-				}
-				currentStreamRequestTimestamp.clear();
+				releaseRtmpStreamPlayer();
 			} else {
+				NativeInstance.setOwnAudioLevelMeter(false);
 				Instance.FinalState state = tgVoip[CAPTURE_DEVICE_CAMERA].stop();
 				updateTrafficStats(tgVoip[CAPTURE_DEVICE_CAMERA], state.trafficStats);
 				onTgVoipStop(state);
@@ -4175,6 +4469,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			callStartTime = 0;
 			tgVoip[CAPTURE_DEVICE_CAMERA] = null;
 			Instance.destroyInstance();
+		} else {
+			releaseRtmpStreamPlayer();
 		}
 		destroyConverting();
 		if (tgVoip[CAPTURE_DEVICE_SCREEN] != null) {
@@ -4184,9 +4480,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 		for (int a = 0; a < captureDevice.length; a++) {
 			if (captureDevice[a] != 0) {
-				if (destroyCaptureDevice[a]) {
-					NativeInstance.destroyVideoCapturer(captureDevice[a]);
-				}
+				// always: the handle is this service's own reference to the capturer (a native shared_ptr); an instance
+				// given the capturer keeps a copy of its own, so a handle left alive keeps the camera capturing after the call
+				NativeInstance.destroyVideoCapturer(captureDevice[a]);
 				captureDevice[a] = 0;
 			}
 		}
@@ -4196,8 +4492,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			VoipAudioManager vam = VoipAudioManager.get();
 			if (!USE_CONNECTION_SERVICE) {
 				if (isBtHeadsetConnected || bluetoothScoActive || bluetoothScoConnecting) {
-					am.stopBluetoothSco();
-					am.setBluetoothScoOn(false);
+					vam.stopBluetooth();
+					vam.setBluetoothOn(false);
 					vam.setSpeakerphoneOn(false);
 					bluetoothScoActive = false;
 					bluetoothScoConnecting = false;
@@ -4228,6 +4524,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			}
 			if (audioDeviceCallback != null) {
 				am.unregisterAudioDeviceCallback(audioDeviceCallback);
+			}
+			if (communicationDeviceListener != null) {
+				am.removeOnCommunicationDeviceChangedListener(communicationDeviceListener);
+				communicationDeviceListener = null;
 			}
 
 			Utilities.globalQueue.postRunnable(() -> {
@@ -4265,6 +4565,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 
 	public long getCallID() {
 		return privateCall != null ? privateCall.id : 0;
+	}
+
+	public long getGroupCallID() {
+		return groupCall != null && groupCall.call != null ? groupCall.call.id : 0;
 	}
 
 	public void hangUp() {
@@ -4628,6 +4932,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				filter.addAction(TelephonyManager.ACTION_PHONE_STATE_CHANGED);
 				filter.addAction(Intent.ACTION_SCREEN_ON);
 				filter.addAction(Intent.ACTION_SCREEN_OFF);
+				filter.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION);
 			}
 			registerReceiver(receiver, filter);
 			fetchBluetoothDeviceName();
@@ -4654,6 +4959,20 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			if (audioDeviceCallback != null) {
 				am.registerAudioDeviceCallback(audioDeviceCallback, new Handler(Looper.getMainLooper()));
 			}
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && communicationDeviceListener == null) {
+				communicationDeviceListener = device -> {
+					bluetoothScoConnecting = false;
+					bluetoothScoActive = VoipAudioManager.isBluetoothDevice(device);
+					if (bluetoothScoActive) {
+						needSwitchToBluetoothAfterScoActivates = false;
+						currentBluetoothDeviceName = device.getProductName().toString();
+					}
+					for (StateListener l : stateListeners) {
+						l.onAudioSettingsChanged();
+					}
+				};
+				am.addOnCommunicationDeviceChangedListener(AndroidUtilities::runOnUIThread, communicationDeviceListener);
+			}
 			am.registerMediaButtonEventReceiver(new ComponentName(this, VoIPMediaButtonReceiver.class));
 
 			checkUpdateBluetoothHeadset();
@@ -4672,13 +4991,13 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				if (groupCall != null) {
 					bldr.setSmallIcon(isMicMute() ? R.drawable.voicechat_muted : R.drawable.voicechat_active);
 				} else {
-					bldr.setSmallIcon(R.drawable.ic_call);
+					bldr.setSmallIcon(R.drawable.call);
 				}
-				foregroundStarted = true;
-				if (Build.VERSION.SDK_INT >= 33) {
-					startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = bldr.build(), lastForegroundType = getCurrentForegroundType());
-				} else {
-					startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = bldr.build());
+				try {
+					startForegroundWithType(ID_ONGOING_CALL_NOTIFICATION, bldr.build());
+					foregroundStarted = true;
+				} catch (Exception e) {
+					FileLog.e(e);
 				}
 			} else {
 				NotificationsController.checkOtherNotificationsChannel();
@@ -4686,11 +5005,11 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 						.setContentTitle(LocaleController.getString(R.string.VoipCallEnded))
 						.setShowWhen(false);
 				bldr.setSmallIcon(R.drawable.ic_call);
-				foregroundStarted = true;
-				if (Build.VERSION.SDK_INT >= 33) {
-					startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = bldr.build(), lastForegroundType = getCurrentForegroundType());
-				} else {
-					startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = bldr.build());
+				try {
+					startForegroundWithType(ID_ONGOING_CALL_NOTIFICATION, bldr.build());
+					foregroundStarted = true;
+				} catch (Exception e) {
+					FileLog.e(e);
 				}
 			}
 		}
@@ -4701,7 +5020,16 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			try {
 				MediaRouter mr = (MediaRouter) getSystemService(Context.MEDIA_ROUTER_SERVICE);
 				AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-				if (Build.VERSION.SDK_INT < 24) {
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+					AudioDeviceInfo device = VoipAudioManager.get().findBluetoothDevice();
+					if (device != null) {
+						currentBluetoothDeviceName = device.getProductName().toString();
+					}
+					updateBluetoothHeadsetState(device != null);
+					for (StateListener l : stateListeners) {
+						l.onAudioSettingsChanged();
+					}
+				} else if (Build.VERSION.SDK_INT < 24) {
 					int headsetState = btAdapter.getProfileConnectionState(BluetoothProfile.HEADSET);
 					updateBluetoothHeadsetState(headsetState == BluetoothProfile.STATE_CONNECTED);
 					for (StateListener l : stateListeners) {
@@ -4727,7 +5055,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 
 	private void loadResources() {
 		if (Build.VERSION.SDK_INT >= 21) {
-			WebRtcAudioTrack.setAudioTrackUsageAttribute(AudioAttributes.USAGE_VOICE_COMMUNICATION);
+			CallAudioDevice.setPlayoutUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION);
 		}
 		Utilities.globalQueue.postRunnable(() -> {
 			soundPool = new SoundPool(1, AudioManager.STREAM_VOICE_CALL, 0);
@@ -4793,8 +5121,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 
 		if (Build.VERSION.SDK_INT >= 21) {
-			WebRtcAudioTrack.setAudioTrackUsageAttribute(hasRtmpStream() ? AudioAttributes.USAGE_MEDIA : AudioAttributes.USAGE_VOICE_COMMUNICATION);
-			WebRtcAudioTrack.setAudioStreamType(hasRtmpStream() ? AudioManager.USE_DEFAULT_STREAM_TYPE : AudioManager.STREAM_VOICE_CALL);
+			CallAudioDevice.setPlayoutUsage(hasRtmpStream() ? AudioAttributes.USAGE_MEDIA : AudioAttributes.USAGE_VOICE_COMMUNICATION);
+			CallAudioDevice.setPlayoutStreamType(hasRtmpStream() ? AudioManager.USE_DEFAULT_STREAM_TYPE : AudioManager.STREAM_VOICE_CALL);
 		}
 
 		needPlayEndSound = true;
@@ -4804,7 +5132,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				try {
 					if (hasRtmpStream()) {
 						am.setMode(AudioManager.MODE_NORMAL);
-						am.setBluetoothScoOn(false);
+						VoipAudioManager.get().setBluetoothOn(false);
 						AndroidUtilities.runOnUIThread(() -> {
 							if (!MediaController.getInstance().isMessagePaused()) {
 								MediaController.getInstance().pauseMessage(MediaController.getInstance().getPlayingMessageObject());
@@ -4827,26 +5155,26 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 								if (!bluetoothScoActive) {
 									needSwitchToBluetoothAfterScoActivates = true;
 									try {
-										am.startBluetoothSco();
+										vam.startBluetooth();
 									} catch (Throwable e) {
 										FileLog.e(e);
 									}
 								} else {
-									am.setBluetoothScoOn(true);
+									vam.setBluetoothOn(true);
 									vam.setSpeakerphoneOn(false);
 								}
 								break;
 							case AUDIO_ROUTE_EARPIECE:
-								am.setBluetoothScoOn(false);
+								vam.setBluetoothOn(false);
 								vam.setSpeakerphoneOn(false);
 								break;
 							case AUDIO_ROUTE_SPEAKER:
-								am.setBluetoothScoOn(false);
+								vam.setBluetoothOn(false);
 								vam.setSpeakerphoneOn(true);
 								break;
 						}
 					} else if (isBluetoothHeadsetConnected()) {
-						am.setBluetoothScoOn(speakerphoneStateToSet);
+						vam.setBluetoothOn(speakerphoneStateToSet);
 					} else {
 						vam.setSpeakerphoneOn(speakerphoneStateToSet);
 						if (speakerphoneStateToSet) {
@@ -4902,9 +5230,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			return;
 		}
 		if (event.sensor.getType() == Sensor.TYPE_PROXIMITY) {
-			AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
 			VoipAudioManager vam = VoipAudioManager.get();
-			if (audioRouteToSet != AUDIO_ROUTE_EARPIECE || isHeadsetPlugged || vam.isSpeakerphoneOn() || (isBluetoothHeadsetConnected() && am.isBluetoothScoOn())) {
+			if (audioRouteToSet != AUDIO_ROUTE_EARPIECE || isHeadsetPlugged || vam.isSpeakerphoneOn() || (isBluetoothHeadsetConnected() && vam.isBluetoothOn())) {
 				return;
 			}
 			boolean newIsNear = event.values[0] < Math.min(event.sensor.getMaximumRange(), 3);
@@ -4966,6 +5293,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 		isBtHeadsetConnected = connected;
 		final AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+		final VoipAudioManager vam = VoipAudioManager.get();
 		if (connected && !isRinging() && currentState != 0) {
 			if (bluetoothScoActive) {
 				if (BuildVars.LOGS_ENABLED) {
@@ -4973,7 +5301,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				}
 				if (!hasRtmpStream()) {
 					am.setSpeakerphoneOn(false);
-					am.setBluetoothScoOn(true);
+					vam.setBluetoothOn(true);
 				}
 			} else {
 				if (BuildVars.LOGS_ENABLED) {
@@ -4983,7 +5311,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					needSwitchToBluetoothAfterScoActivates = true;
 					AndroidUtilities.runOnUIThread(() -> {
 						try {
-							am.startBluetoothSco();
+							vam.startBluetooth();
 						} catch (Throwable ignore) {
 
 						}
@@ -4994,7 +5322,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			bluetoothScoActive = false;
 			bluetoothScoConnecting = false;
 
-			am.setBluetoothScoOn(false);
+			vam.setBluetoothOn(false);
 		}
 		for (StateListener l : stateListeners) {
 			l.onAudioSettingsChanged();
@@ -5014,10 +5342,15 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	private void updateNetworkType() {
+		// an RTMP stream's player may run without the engine
+		if (rtmpStreamPlayer != null) {
+			rtmpStreamPlayer.setNetworkClass(ApplicationLoader.isConnectedToWiFi());
+		}
+		if (broadcastListenerSession != null) {
+			broadcastListenerSession.setNetworkClass(ApplicationLoader.isConnectedToWiFi());
+		}
 		if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
-			if (tgVoip[CAPTURE_DEVICE_CAMERA].isGroup()) {
-
-			} else {
+			if (!tgVoip[CAPTURE_DEVICE_CAMERA].isGroup()) {
 				tgVoip[CAPTURE_DEVICE_CAMERA].setNetworkType(getNetworkType());
 			}
 		} else {
@@ -5146,7 +5479,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 
 		Notification.Builder builder = new Notification.Builder(this)
 				.setContentTitle(video ? LocaleController.getString(R.string.VoipInVideoCallBranding) : LocaleController.getString(R.string.VoipInCallBranding))
-				.setSmallIcon(R.drawable.ic_call)
+				.setSmallIcon(R.drawable.call)
 				.setContentIntent(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_MUTABLE));
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 			SharedPreferences nprefs = MessagesController.getGlobalNotificationsSettings();
@@ -5253,7 +5586,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			incomingNotification = builder.build();
 		} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ) {
 			builder.addAction(R.drawable.ic_call_end_white_24dp, endTitle, endPendingIntent);
-			builder.addAction(R.drawable.ic_call, answerTitle, answerPendingIntent);
+			builder.addAction(R.drawable.call, answerTitle, answerPendingIntent);
 			builder.setContentText(name);
 
 			RemoteViews customView = new RemoteViews(getPackageName(), LocaleController.isRTL ? R.layout.call_notification_rtl : R.layout.call_notification);
@@ -5278,14 +5611,14 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		} else {
 			builder.setContentText(name);
 			builder.addAction(R.drawable.ic_call_end_white_24dp, endTitle, endPendingIntent);
-			builder.addAction(R.drawable.ic_call, answerTitle, answerPendingIntent);
+			builder.addAction(R.drawable.call, answerTitle, answerPendingIntent);
 			incomingNotification = builder.getNotification();
 		}
-		foregroundStarted = true;
-		if (Build.VERSION.SDK_INT >= 33) {
-			startForeground(foregroundId = ID_INCOMING_CALL_NOTIFICATION, foregroundNotification = incomingNotification, lastForegroundType = getCurrentForegroundType());
-		} else {
-			startForeground(foregroundId = ID_INCOMING_CALL_NOTIFICATION, foregroundNotification = incomingNotification);
+		try {
+			startForegroundWithType(ID_INCOMING_CALL_NOTIFICATION, incomingNotification);
+			foregroundStarted = true;
+		} catch (Exception e) {
+			FileLog.e(e);
 		}
 		startRingtoneAndVibration();
 	}
@@ -5318,17 +5651,39 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (gotMediaProjection) {
 			type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
 		}
+		type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
 		type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
 		return type;
 	}
 
+	private void startForegroundWithType(int id, Notification notification) {
+		if (Build.VERSION.SDK_INT >= 33) {
+			int type = getCurrentForegroundType();
+			try {
+				startForeground(id, notification, type);
+			} catch (SecurityException e) {
+				FileLog.e(e);
+				// mic/camera need while-in-use eligibility, mediaProjection needs the projection AppOp;
+				// phoneCall needs only the manifest-declared MANAGE_OWN_CALLS
+				type = getCurrentForegroundType() & ~(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE | ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+				startForeground(id, notification, type);
+			}
+			foregroundId = id;
+			foregroundNotification = notification;
+			lastForegroundType = type;
+		} else {
+			startForeground(id, notification);
+			foregroundId = id;
+			foregroundNotification = notification;
+		}
+	}
+
 	public void updateCurrentForegroundType() {
 		if (lastForegroundType != getCurrentForegroundType() && foregroundStarted) {
-			stopForeground(true);
-			if (Build.VERSION.SDK_INT >= 33) {
-				startForeground(foregroundId, foregroundNotification, lastForegroundType = getCurrentForegroundType());
-			} else {
-				startForeground(foregroundId, foregroundNotification);
+			try {
+				startForegroundWithType(foregroundId, foregroundNotification);
+			} catch (Exception e) {
+				FileLog.e(e);
 			}
 		}
 	}
@@ -5386,7 +5741,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 	}
 
-	@Override
 	public void onConnectionStateChanged(int newState, boolean inTransition) {
 		AndroidUtilities.runOnUIThread(() -> {
 			if (convertingVoip != null) {
@@ -5456,7 +5810,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		Utilities.globalQueue.postRunnable(() -> soundPool.play(spAllowTalkId, 0.5f, 0.5f, 0, 0, 1));
 	}
 
-	@Override
 	public void onSignalBarCountChanged(int newCount) {
 		AndroidUtilities.runOnUIThread(() -> {
 			signalBarCount = newCount;
@@ -5468,8 +5821,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	public boolean isBluetoothOn() {
-		final AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-		return am.isBluetoothScoOn();
+		return VoipAudioManager.get().isBluetoothOn();
 	}
 
 	public boolean isBluetoothWillOn() {
@@ -5802,5 +6154,19 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		public boolean tapToVideoTooltipWasShowed;
 		public boolean cameraAlertWasShowed;
 		public boolean wasVideoCall;
+	}
+
+	/** Compares call library versions part by part as numbers ("11.0.0" is newer than "2.7.7"); a missing part is 0. */
+	static int compareLibraryVersions(String a, String b) {
+		final String[] as = a == null ? new String[0] : a.split("\\.");
+		final String[] bs = b == null ? new String[0] : b.split("\\.");
+		for (int i = 0, n = Math.max(as.length, bs.length); i < n; i++) {
+			final int x = i < as.length ? Utilities.parseInt(as[i]) : 0;
+			final int y = i < bs.length ? Utilities.parseInt(bs[i]) : 0;
+			if (x != y) {
+				return Integer.compare(x, y);
+			}
+		}
+		return 0;
 	}
 }

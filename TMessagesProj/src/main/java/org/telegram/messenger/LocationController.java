@@ -41,6 +41,7 @@ import org.telegram.SQLite.SQLitePreparedStatement;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_update;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.Components.PermissionRequest;
 
@@ -431,12 +432,12 @@ public class LocationController extends BaseController implements NotificationCe
                     boolean updated = false;
                     for (int a1 = 0; a1 < updates.updates.size(); a1++) {
                         TLRPC.Update update = updates.updates.get(a1);
-                        if (update instanceof TLRPC.TL_updateEditMessage) {
+                        if (update instanceof TL_update.TL_updateEditMessage) {
                             updated = true;
-                            info.messageObject.messageOwner = ((TLRPC.TL_updateEditMessage) update).message;
-                        } else if (update instanceof TLRPC.TL_updateEditChannelMessage) {
+                            info.messageObject.messageOwner = ((TL_update.TL_updateEditMessage) update).message;
+                        } else if (update instanceof TL_update.TL_updateEditChannelMessage) {
                             updated = true;
-                            info.messageObject.messageOwner = ((TLRPC.TL_updateEditChannelMessage) update).message;
+                            info.messageObject.messageOwner = ((TL_update.TL_updateEditChannelMessage) update).message;
                         }
                     }
                     if (updated) {
@@ -468,6 +469,7 @@ public class LocationController extends BaseController implements NotificationCe
     protected void update() {
         UserConfig userConfig = getUserConfig();
         if (!sharingLocations.isEmpty()) {
+            boolean expired = false;
             for (int a = 0; a < sharingLocations.size(); a++) {
                 final SharingLocationInfo info = sharingLocations.get(a);
                 int currentTime = getConnectionsManager().getCurrentTime();
@@ -484,7 +486,11 @@ public class LocationController extends BaseController implements NotificationCe
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.liveLocationsChanged);
                     });
                     a--;
+                    expired = true;
                 }
+            }
+            if (expired && sharingLocations.isEmpty()) {
+                stop(true);
             }
         }
         if (started) {
@@ -509,10 +515,11 @@ public class LocationController extends BaseController implements NotificationCe
         if (!shouldStopGps()) {
             return false;
         }
-        if (Math.abs(lastLocationSendTime - SystemClock.elapsedRealtime()) >= SEND_NEW_LOCATION_TIME) {
-            return true;
+        if (Math.abs(lastLocationSendTime - SystemClock.elapsedRealtime()) < SEND_NEW_LOCATION_TIME) {
+            return false;
         }
-        return false;
+        // wait for a fix taken after the provider was started, update() sends anyway after LOCATION_ACQUIRE_TIME
+        return lastKnownLocation != null && lastKnownLocation.getElapsedRealtimeNanos() / 1000000 >= lastLocationStartTime;
     }
 
     public void cleanup() {
@@ -760,14 +767,38 @@ public class LocationController extends BaseController implements NotificationCe
         try {
             if (PermissionRequest.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) || PermissionRequest.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
                 ApplicationLoader.applicationContext.startService(new Intent(ApplicationLoader.applicationContext, LocationSharingService.class));
+            } else {
+                LocationSharingService.showPausedNotification();
             }
         } catch (Throwable e) {
+            // not allowed from background, onAppResumed restarts it once the app is visible
             FileLog.e(e);
+            LocationSharingService.showPausedNotification();
         }
     }
 
     private void stopService() {
+        if (getLocationsCount() > 0) {
+            // other accounts are still sharing
+            return;
+        }
+        LocationSharingService.hidePausedNotification();
         ApplicationLoader.applicationContext.stopService(new Intent(ApplicationLoader.applicationContext, LocationSharingService.class));
+    }
+
+    // startService fails silently in background (after a process restart or a service timeout), so the sharing
+    // would stay in UI without updates and expiration checks; restart the service once the app is visible
+    public static void onAppResumed() {
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (!UserConfig.getInstance(a).isClientActivated()) {
+                continue;
+            }
+            final LocationController controller = getInstance(a);
+            if (!controller.sharingLocationsUI.isEmpty()) {
+                controller.startService();
+                return;
+            }
+        }
     }
 
     public void removeAllLocationSharings() {
@@ -1323,7 +1354,7 @@ public class LocationController extends BaseController implements NotificationCe
                     cityLocation.geo._long = location.getLongitude();
                     cityLocation.query_id = -1;
                     cityLocation.title = city;
-                    cityLocation.icon = onlyCountry ? "https://ss3.4sqi.net/img/categories_v2/building/government_capitolbuilding_64.png" : "https://ss3.4sqi.net/img/categories_v2/travel/hotel_64.png";
+                    cityLocation.icon = onlyCountry ? "country" : "city";
                     cityLocation.emoji = countryCodeToEmoji(countryCode);
                     cityLocation.address = onlyCountry ? LocaleController.getString(R.string.Country) : LocaleController.getString(R.string.PassportCity);
 

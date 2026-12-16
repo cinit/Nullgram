@@ -52,6 +52,7 @@ import java.util.Collections;
 import top.qwq2333.nullgram.helpers.PasscodeHelper;
 
 public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
+    public static final int ITEM_NEWS = 18;
 
     private Context mContext;
     private DrawerLayoutContainer mDrawerLayoutContainer;
@@ -185,6 +186,12 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
             case 4: {
                 DrawerUserCell drawerUserCell = (DrawerUserCell) holder.itemView;
                 drawerUserCell.setAccount(accountNumbers.get(position - 2));
+                break;
+            }
+            case 5: {
+                if (holder.itemView instanceof DrawerAddCell) {
+                    ((DrawerAddCell) holder.itemView).updateText();
+                }
                 break;
             }
         }
@@ -357,6 +364,9 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
         items.add(null); // divider
         items.add(new Item(7, LocaleController.getString(R.string.InviteFriends), inviteIcon));
         items.add(new Item(13, LocaleController.getString(R.string.TelegramFeatures), helpIcon));
+        if (MessagesController.getInstance(UserConfig.selectedAccount).newsFeedAllowed()) {
+            items.add(new Item(ITEM_NEWS, LocaleController.getString(R.string.NewsTitle), R.drawable.msg_instant));
+        }
     }
 
     public boolean click(View view, int position) {

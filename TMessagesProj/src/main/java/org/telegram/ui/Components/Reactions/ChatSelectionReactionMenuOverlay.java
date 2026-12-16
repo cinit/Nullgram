@@ -318,13 +318,17 @@ public class ChatSelectionReactionMenuOverlay extends FrameLayout {
     }
 
     private boolean isMessageTypeAllowed(MessageObject obj) {
-        return obj != null && !obj.needDrawBluredPreview() && (
-            MessageObject.isPhoto(obj.messageOwner) && MessageObject.getMedia(obj.messageOwner).webpage == null ||
+        if (obj == null || obj.messageOwner == null || obj.needDrawBluredPreview()) {
+            return false;
+        }
+        if (obj.messageOwner.rich_message != null) {
+            return true;
+        }
+        return MessageObject.isPhoto(obj.messageOwner) && MessageObject.getMedia(obj.messageOwner) != null && MessageObject.getMedia(obj.messageOwner).webpage == null ||
             obj.getDocument() != null && (
                 MessageObject.isVideoDocument(obj.getDocument()) ||
                 MessageObject.isGifDocument(obj.getDocument())
-            )
-        );
+            );
     }
 
     public void setSelectedMessages(List<MessageObject> messages) {
@@ -404,9 +408,9 @@ public class ChatSelectionReactionMenuOverlay extends FrameLayout {
         }
     }
 
-    public boolean onBackPressed() {
+    public boolean onBackPressed(boolean invoked) {
         if (reactionsContainerLayout != null && reactionsContainerLayout.getReactionsWindow() != null) {
-            reactionsContainerLayout.dismissWindow();
+            if (invoked) reactionsContainerLayout.dismissWindow();
             return false;
         }
         return true;

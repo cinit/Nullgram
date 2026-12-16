@@ -29,7 +29,6 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.SurfaceTexture;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -71,9 +70,9 @@ import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.ui.AspectRatioFrameLayout;
+import androidx.media3.common.C;
+import androidx.media3.exoplayer.ExoPlayer;
+import org.telegram.ui.AspectRatioFrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
@@ -88,6 +87,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.utils.WindowVisibilityManager;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -189,7 +189,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             circlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             circlePaint.setColor(0x7f000000);
 
-            drawable = new RLottieDrawable(R.raw.fire_on, "" + R.raw.fire_on, dp(16), dp(16));
+            drawable = new RLottieDrawable(R.raw.fire_on, dp(16), dp(16));
             drawable.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
             drawable.setMasterParent(this);
             drawable.start();
@@ -301,8 +301,8 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         @Keep
         @Override
         public void setAlpha(int alpha) {
-            if (parentActivity instanceof LaunchActivity) {
-                ((LaunchActivity) parentActivity).drawerLayoutContainer.setAllowDrawContent(!isPhotoVisible || alpha != 255);
+            if (activityVisibilityController != null) {
+                activityVisibilityController.setHidden(!(!isPhotoVisible || alpha != 255));
             }
             super.setAlpha(alpha);
         }
@@ -638,16 +638,6 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                         containerView.invalidate();
                     }
                 }
-
-                @Override
-                public boolean onSurfaceDestroyed(SurfaceTexture surfaceTexture) {
-                    return false;
-                }
-
-                @Override
-                public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
-
-                }
             });
         }
         videoPlayer.preparePlayer(Uri.fromFile(file), "other");
@@ -729,6 +719,8 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         isPlaying = false;
     }
 
+    private WindowVisibilityManager.Controller activityVisibilityController;
+
     public void setParentActivity(Activity activity) {
         currentAccount = UserConfig.selectedAccount;
         centerImage.setCurrentAccount(currentAccount);
@@ -744,7 +736,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 int widthSize = MeasureSpec.getSize(widthMeasureSpec);
                 int heightSize = MeasureSpec.getSize(heightMeasureSpec);
-                if (Build.VERSION.SDK_INT >= 21 && lastInsets != null) {
+                if (lastInsets != null) {
                     WindowInsets insets = (WindowInsets) lastInsets;
                     if (AndroidUtilities.incorrectDisplaySizeFix) {
                         if (heightSize > AndroidUtilities.displaySize.y) {
@@ -760,7 +752,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                     }
                 }
                 setMeasuredDimension(widthSize, heightSize);
-                if (Build.VERSION.SDK_INT >= 21 && lastInsets != null) {
+                if (lastInsets != null) {
                     widthSize -= ((WindowInsets) lastInsets).getSystemWindowInsetLeft();
                 }
                 containerView.measure(MeasureSpec.makeMeasureSpec(widthSize, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(heightSize, MeasureSpec.EXACTLY));
@@ -770,7 +762,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             @Override
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                 int x = 0;
-                if (Build.VERSION.SDK_INT >= 21 && lastInsets != null) {
+                if (lastInsets != null) {
                     x += ((WindowInsets) lastInsets).getSystemWindowInsetLeft();
                 }
                 containerView.layout(x, 0, x + containerView.getMeasuredWidth(), containerView.getMeasuredHeight());
@@ -795,15 +787,15 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                 super.onLayout(changed, left, top, right, bottom);
                 if (secretDeleteTimer != null) {
-                    int y = (ActionBar.getCurrentActionBarHeight() - secretDeleteTimer.getMeasuredHeight()) / 2 + (Build.VERSION.SDK_INT >= 21 ? AndroidUtilities.statusBarHeight : 0);
+                    int y = (ActionBar.getCurrentActionBarHeight() - secretDeleteTimer.getMeasuredHeight()) / 2 + AndroidUtilities.statusBarHeight;
                     secretDeleteTimer.layout(secretDeleteTimer.getLeft(), y, secretDeleteTimer.getRight(), y + secretDeleteTimer.getMeasuredHeight());
                 }
                 if (secretHint != null && secretDeleteTimer != null) {
-                    int y = (ActionBar.getCurrentActionBarHeight() - secretDeleteTimer.getMeasuredHeight()) / 2 + (Build.VERSION.SDK_INT >= 21 ? AndroidUtilities.statusBarHeight : 0) + secretDeleteTimer.getMeasuredHeight() - dp(10);
+                    int y = (ActionBar.getCurrentActionBarHeight() - secretDeleteTimer.getMeasuredHeight()) / 2 + AndroidUtilities.statusBarHeight + secretDeleteTimer.getMeasuredHeight() - dp(10);
                     secretHint.layout(secretHint.getLeft(), y, secretHint.getRight(), y + secretHint.getMeasuredHeight());
                 }
                 if (captionScrollView != null) {
-                    int y = ActionBar.getCurrentActionBarHeight() + (Build.VERSION.SDK_INT >= 21 ? AndroidUtilities.statusBarHeight : 0);
+                    int y = ActionBar.getCurrentActionBarHeight() + AndroidUtilities.statusBarHeight;
                     captionScrollView.layout(captionScrollView.getLeft(), y, captionScrollView.getRight(), y + captionScrollView.getMeasuredHeight());
                 }
                 if (navigationBar != null) {
@@ -819,7 +811,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 if (captionScrollView != null) {
                     captionScrollView.measure(
                         MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(height - ActionBar.getCurrentActionBarHeight() - (Build.VERSION.SDK_INT >= 21 ? AndroidUtilities.statusBarHeight : 0) - (seekbarContainer.getVisibility() != View.VISIBLE ? 0 : seekbarContainer.getMeasuredHeight()), MeasureSpec.EXACTLY)
+                        MeasureSpec.makeMeasureSpec(height - ActionBar.getCurrentActionBarHeight() - AndroidUtilities.statusBarHeight - (seekbarContainer.getVisibility() != View.VISIBLE ? 0 : seekbarContainer.getMeasuredHeight()), MeasureSpec.EXACTLY)
                     );
                 }
                 if (navigationBar != null) {
@@ -840,22 +832,20 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         layoutParams.height = LayoutHelper.MATCH_PARENT;
         layoutParams.gravity = Gravity.TOP | Gravity.LEFT;
         containerView.setLayoutParams(layoutParams);
-        if (Build.VERSION.SDK_INT >= 21) {
-            containerView.setFitsSystemWindows(true);
-            containerView.setOnApplyWindowInsetsListener((v, insets) -> {
-                WindowInsets oldInsets = (WindowInsets) lastInsets;
-                lastInsets = insets;
-                if (oldInsets == null || !oldInsets.toString().equals(insets.toString())) {
-                    windowView.requestLayout();
-                }
-                if (Build.VERSION.SDK_INT >= 30) {
-                    return WindowInsets.CONSUMED;
-                } else {
-                    return insets.consumeSystemWindowInsets();
-                }
-            });
-            containerView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        }
+        containerView.setFitsSystemWindows(true);
+        containerView.setOnApplyWindowInsetsListener((v, insets) -> {
+            WindowInsets oldInsets = (WindowInsets) lastInsets;
+            lastInsets = insets;
+            if (oldInsets == null || !oldInsets.toString().equals(insets.toString())) {
+                windowView.requestLayout();
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                return WindowInsets.CONSUMED;
+            } else {
+                return insets.consumeSystemWindowInsets();
+            }
+        });
+        containerView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
         gestureDetector = new GestureDetector(containerView.getContext(), this);
         gestureDetector.setOnDoubleTapListener(this);
@@ -871,7 +861,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         actionBar.setTitleColor(0xffffffff);
         actionBar.setSubtitleColor(0xffffffff);
         actionBar.setBackgroundColor(Theme.ACTION_BAR_PHOTO_VIEWER_COLOR);
-        actionBar.setOccupyStatusBar(Build.VERSION.SDK_INT >= 21);
+        actionBar.setOccupyStatusBar(true);
         actionBar.setItemsBackgroundColor(Theme.ACTION_BAR_WHITE_SELECTOR_COLOR, false);
         actionBar.setItemsColor(Color.WHITE, false);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
@@ -973,14 +963,10 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         windowLayoutParams.width = WindowManager.LayoutParams.MATCH_PARENT;
         windowLayoutParams.gravity = Gravity.TOP;
         windowLayoutParams.type = WindowManager.LayoutParams.LAST_APPLICATION_WINDOW;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            windowLayoutParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
-                    WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
-                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
-        } else {
-            windowLayoutParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-        }
+        windowLayoutParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
+                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
         windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
         AndroidUtilities.logFlagSecure();
         centerImage.setParentView(containerView);
@@ -1065,7 +1051,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         boolean withTransition = false;
         captionScrollView.dontChangeTopMargin = false;
 
-        if (animated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+        if (animated) {
             withTransition = true;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 TransitionManager.endTransitions(captionScrollView);
@@ -1447,7 +1433,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         float width = drawRegion.width();
         float height = drawRegion.height();
         int viewWidth = AndroidUtilities.displaySize.x;
-        int viewHeight = AndroidUtilities.displaySize.y + (Build.VERSION.SDK_INT >= 21 ? AndroidUtilities.statusBarHeight : 0);
+        int viewHeight = AndroidUtilities.displaySize.y + AndroidUtilities.statusBarHeight;
         scale = Math.max(width / viewWidth, height / viewHeight);
 
         if (object.radius != null) {
@@ -1464,9 +1450,9 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         int clipVertical = (int) Math.abs(drawRegion.top - object.imageReceiver.getImageY());
         int[] coords2 = new int[2];
         object.parentView.getLocationInWindow(coords2);
-        clipTop = coords2[1] - (Build.VERSION.SDK_INT >= 21 ? 0 : AndroidUtilities.statusBarHeight) - (object.viewY + drawRegion.top) + object.clipTopAddition;
+        clipTop = coords2[1] - 0 - (object.viewY + drawRegion.top) + object.clipTopAddition;
         clipTop = Math.max(0, Math.max(clipTop, clipVertical));
-        clipBottom = (object.viewY + drawRegion.top + (int) height) - (coords2[1] + object.parentView.getHeight() - (Build.VERSION.SDK_INT >= 21 ? 0 : AndroidUtilities.statusBarHeight)) + object.clipBottomAddition;
+        clipBottom = object.viewY + drawRegion.top + (int) height - (coords2[1] + object.parentView.getHeight() - 0) + object.clipBottomAddition;
         clipBottom = Math.max(0, Math.max(clipBottom, clipVertical));
 
         clipTopOrigin = 0;//coords2[1] - (Build.VERSION.SDK_INT >= 21 ? 0 : AndroidUtilities.statusBarHeight) - (object.viewY + drawRegion.top) + object.clipTopAddition;
@@ -1485,6 +1471,12 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         animateToScale = 1.0f;
         animateToRadius = true;
         zoomAnimation = true;
+
+        if (activityVisibilityController != null) {
+            activityVisibilityController.destroy();
+            activityVisibilityController = null;
+        }
+        activityVisibilityController = LaunchActivity.obtainActivityVisibilityController();
 
         NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.messagesDeleted);
         NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.updateMessageMedia);
@@ -1524,7 +1516,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 if (f.exists()) {
                     preparePlayer(f);
                 } else {
-                    File file = FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
+                    File file = messageObject.isLivePhoto() ? FileLoader.getInstance(currentAccount).getPathToAttach(document, null, true) : FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
                     File encryptedFile = new File(file.getAbsolutePath() + ".enc");
                     if (encryptedFile.exists()) {
                         file = encryptedFile;
@@ -1581,17 +1573,15 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         isVisible = true;
 
         final Window window = parentActivity.getWindow();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            wasLightNavigationBar = AndroidUtilities.getLightNavigationBar(window);
-            AndroidUtilities.setLightNavigationBar(window, false);
-            AndroidUtilities.setLightNavigationBar(windowView, false);
-            if (parentActivity instanceof LaunchActivity) {
-                wasNavigationBarColor = ((LaunchActivity) parentActivity).getNavigationBarColor();
-                ((LaunchActivity) parentActivity).animateNavigationBarColor(0xff000000);
-            } else {
-                wasNavigationBarColor = window.getNavigationBarColor();
-                AndroidUtilities.setNavigationBarColor(window, 0xff000000);
-            }
+        wasLightNavigationBar = AndroidUtilities.getLightNavigationBar(window);
+        AndroidUtilities.setLightNavigationBar(parentActivity, false);
+        AndroidUtilities.setLightNavigationBar(windowView, false);
+        if (parentActivity instanceof LaunchActivity) {
+            wasNavigationBarColor = ((LaunchActivity) parentActivity).getNavigationBarColor();
+            ((LaunchActivity) parentActivity).animateNavigationBarColor(0xff000000);
+        } else {
+            wasNavigationBarColor = window.getNavigationBarColor();
+            AndroidUtilities.setNavigationBarColor(parentActivity, 0xff000000);
         }
 
         imageMoveAnimation = new AnimatorSet();
@@ -1615,9 +1605,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             if (containerView == null) {
                 return;
             }
-            if (Build.VERSION.SDK_INT >= 18) {
-                containerView.setLayerType(View.LAYER_TYPE_NONE, null);
-            }
+            containerView.setLayerType(View.LAYER_TYPE_NONE, null);
             containerView.invalidate();
             secretDeleteTimer.setDestroyTime(messageObject.messageOwner.destroyTimeMillis, messageObject.messageOwner.ttl, false);
             if (closeAfterAnimation) {
@@ -1639,7 +1627,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             }
         });
         photoTransitionAnimationStartTime = System.currentTimeMillis();
-        if (Build.VERSION.SDK_INT >= 18 && SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_LOW) {
+        if (SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_LOW) {
             containerView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         }
         imageMoveAnimation.setInterpolator(new DecelerateInterpolator());
@@ -1719,6 +1707,10 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         if (onClose != null) {
             onClose.run();
             onClose = null;
+        }
+        if (activityVisibilityController != null) {
+            activityVisibilityController.destroy();
+            activityVisibilityController = null;
         }
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.messagesDeleted);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.updateMessageMedia);
@@ -1993,16 +1985,19 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         }
 
         if (parentActivity != null) {
-            final Window window = parentActivity.getWindow();
-            AndroidUtilities.setLightNavigationBar(window, wasLightNavigationBar);
-            AndroidUtilities.setNavigationBarColor(window, wasNavigationBarColor);
+            AndroidUtilities.setLightNavigationBar(parentActivity, wasLightNavigationBar);
+            AndroidUtilities.setNavigationBarColor(parentActivity, wasNavigationBarColor);
             if (parentActivity instanceof LaunchActivity) {
                 ((LaunchActivity) parentActivity).animateNavigationBarColor(wasNavigationBarColor);
             } else {
-                AndroidUtilities.setNavigationBarColor(window, wasNavigationBarColor);
+                AndroidUtilities.setNavigationBarColor(parentActivity, wasNavigationBarColor);
             }
         }
 
+        if (activityVisibilityController != null) {
+            activityVisibilityController.destroy();
+            activityVisibilityController = null;
+        }
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.messagesDeleted);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.updateMessageMedia);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.didCreatedNewDeleteTask);
@@ -2038,7 +2033,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 float width = (drawRegion.right - drawRegion.left);
                 float height = (drawRegion.bottom - drawRegion.top);
                 int viewWidth = AndroidUtilities.displaySize.x;
-                int viewHeight = AndroidUtilities.displaySize.y + (Build.VERSION.SDK_INT >= 21 ? AndroidUtilities.statusBarHeight : 0);
+                int viewHeight = AndroidUtilities.displaySize.y + AndroidUtilities.statusBarHeight;
                 animateToScale = Math.max(width / viewWidth, height / viewHeight);
                 animateToX = object.viewX + drawRegion.left + width / 2 -  viewWidth / 2;
                 animateToY = object.viewY + drawRegion.top + height / 2 - viewHeight / 2;
@@ -2046,9 +2041,9 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 int clipVertical =( int) Math.abs(drawRegion.top - object.imageReceiver.getImageY());
                 int[] coords2 = new int[2];
                 object.parentView.getLocationInWindow(coords2);
-                animateToClipTop = coords2[1] - (Build.VERSION.SDK_INT >= 21 ? 0 : AndroidUtilities.statusBarHeight) - (object.viewY + drawRegion.top) + object.clipTopAddition;
+                animateToClipTop = coords2[1] - 0 - (object.viewY + drawRegion.top) + object.clipTopAddition;
                 animateToClipTop = Math.max(0, Math.max(animateToClipTop, clipVertical));
-                animateToClipBottom = (object.viewY + drawRegion.top + (int) height) - (coords2[1] + object.parentView.getHeight() - (Build.VERSION.SDK_INT >= 21 ? 0 : AndroidUtilities.statusBarHeight)) + object.clipBottomAddition;
+                animateToClipBottom = object.viewY + drawRegion.top + (int) height - (coords2[1] + object.parentView.getHeight() - 0) + object.clipBottomAddition;
                 animateToClipBottom = Math.max(0, Math.max(animateToClipBottom, clipVertical));
 
                 animateToClipTopOrigin = 0; // coords2[1] - (Build.VERSION.SDK_INT >= 21 ? 0 : AndroidUtilities.statusBarHeight) - (object.viewY + drawRegion.top) + object.clipTopAddition;
@@ -2059,7 +2054,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 animationStartTime = System.currentTimeMillis();
                 zoomAnimation = true;
             } else {
-                int h = (AndroidUtilities.displaySize.y + (Build.VERSION.SDK_INT >= 21 ? AndroidUtilities.statusBarHeight : 0));
+                int h = AndroidUtilities.displaySize.y + AndroidUtilities.statusBarHeight;
                 animateToY = translationY >= 0 ? h : -h;
             }
             animateToRadius = false;
@@ -2096,9 +2091,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             photoAnimationEndRunnable = () -> {
                 imageMoveAnimation = null;
                 photoAnimationInProgress = 0;
-                if (Build.VERSION.SDK_INT >= 18) {
-                    containerView.setLayerType(View.LAYER_TYPE_NONE, null);
-                }
+                containerView.setLayerType(View.LAYER_TYPE_NONE, null);
                 containerView.setVisibility(View.INVISIBLE);
                 onPhotoClosed(object);
             };
@@ -2121,9 +2114,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 }
             });
             photoTransitionAnimationStartTime = System.currentTimeMillis();
-            if (Build.VERSION.SDK_INT >= 18) {
-                containerView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            }
+            containerView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             imageMoveAnimation.start();
         } else {
             showPlayButton(false, true);
@@ -2143,9 +2134,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 if (containerView == null) {
                     return;
                 }
-                if (Build.VERSION.SDK_INT >= 18) {
-                    containerView.setLayerType(View.LAYER_TYPE_NONE, null);
-                }
+                containerView.setLayerType(View.LAYER_TYPE_NONE, null);
                 containerView.setVisibility(View.INVISIBLE);
                 photoAnimationInProgress = 0;
                 onPhotoClosed(object);
@@ -2163,9 +2152,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 }
             });
             photoTransitionAnimationStartTime = System.currentTimeMillis();
-            if (Build.VERSION.SDK_INT >= 18) {
-                containerView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            }
+            containerView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             animatorSet.start();
         }
         if (onClose != null) {

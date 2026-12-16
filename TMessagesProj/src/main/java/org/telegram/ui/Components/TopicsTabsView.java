@@ -26,13 +26,18 @@ import static org.telegram.messenger.LocaleController.getString;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.text.SpannableStringBuilder;
@@ -47,25 +52,26 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
-import androidx.recyclerview.widget.ChatListItemAnimator;
+import org.telegram.ui.recyclerview.ChatListItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
-import org.telegram.messenger.SavedMessagesController;
 import org.telegram.messenger.TopicsController;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
-import org.telegram.messenger.support.LongSparseLongArray;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -73,44 +79,71 @@ import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.AvatarSpan;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.Forum.ForumUtilities;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.GradientClip;
+import org.telegram.ui.TopicCreateFragment;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 
-public class TopicsTabsView extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
+import me.vkryl.android.animator.BoolAnimator;
+import me.vkryl.android.animator.FactorAnimator;
+
+@SuppressLint("ViewConstructor")
+public class TopicsTabsView extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target, Theme.Colorable {
+    public static final int ANIMATOR_ID_TOPICS_VISIBILITY = 0;
+
+    public static final int TOP_TABS_HEIGHT = 48;
+    public static final int SIDE_TABS_WIDTH = 64;
+
+    private final BoolAnimator animatorTopicsVisibility = new BoolAnimator(ANIMATOR_ID_TOPICS_VISIBILITY,
+        this, CubicBezierInterpolator.EASE_OUT_QUINT, 380L, true);
+
+    // no tabs: where they are off (the sidebar, TopicsSidePanel, is apart from them), or while they move from the bottom to the top
+    public static final int ANIMATOR_ID_TABS_HIDDEN = 1;
+    private final BoolAnimator animatorTabsHidden = new BoolAnimator(ANIMATOR_ID_TABS_HIDDEN,
+        this, CubicBezierInterpolator.EASE_OUT_QUINT, 380L, false);
+    private boolean tabsEnabled;
+    private boolean topicBottom;
+    private boolean movingToTop;
 
     private final int currentAccount;
     private final long dialogId;
     private final Theme.ResourcesProvider resourcesProvider;
     private final boolean mono;
+    private final boolean bot;
     private final BaseFragment fragment;
     private final boolean canShowProgress;
 
     private final BlurredFrameLayout topTabsContainer;
     private final View topTabsShadowView;
     private final UniversalRecyclerView topTabs;
-    private final ImageView button;
-    private final ImageView closeButton;
+    private final @Nullable VerticalTabView botCreateTopicButtonVertical;
+    private final ImageView closeButtonTop;
+    private final ImageView closeButtonSide;
+    private final ImageView toggleButtonTop;
+    private final ImageView toggleButtonSide;
     private final FrameLayout sideTabsContainer;
-    private final View sideTabsShadowView;
     private final UniversalRecyclerView sideTabs;
 
     private long lastSelectedTopicId;
     private long animateFromSelectedTopicId;
 
-    public TopicsTabsView(Context context, BaseFragment fragment, SizeNotifierFrameLayout sizeNotifierFrameLayout, int currentAccount, long dialogId, Theme.ResourcesProvider resourcesProvider) {
+    public TopicsTabsView(Context context, BaseFragment fragment, SizeNotifierFrameLayout sizeNotifierFrameLayout, int currentAccount, long dialogId, boolean tabsEnabled, Theme.ResourcesProvider resourcesProvider) {
         super(context);
 
         this.fragment = fragment;
+        this.tabsEnabled = tabsEnabled;
         this.currentAccount = currentAccount;
         this.dialogId = dialogId;
         this.resourcesProvider = resourcesProvider;
 
         mono = ChatObject.isMonoForum(MessagesController.getInstance(currentAccount).getChat(-dialogId));
+        bot = UserObject.isBotForumWithEditableTopics(MessagesController.getInstance(currentAccount).getUser(dialogId));
         canShowProgress = !UserConfig.getInstance(currentAccount).getPreferences().getBoolean("topics_end_reached_" + -dialogId, false);
 
         setClipChildren(true);
@@ -124,23 +157,22 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         topTabsContainer.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
         addView(topTabsContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP | Gravity.FILL_HORIZONTAL));
 
-        sideTabsContainer = new BlurredFrameLayout(context, sizeNotifierFrameLayout);
-        sideTabsContainer.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
-        addView(sideTabsContainer, LayoutHelper.createFrame(64, LayoutHelper.MATCH_PARENT, Gravity.LEFT | Gravity.FILL_VERTICAL));
-        sideTabsShadowView = new View(context);
-        sideTabsShadowView.setBackgroundColor(Theme.getColor(Theme.key_divider, resourcesProvider));
-        sideTabsContainer.addView(sideTabsShadowView, LayoutHelper.createFrame(1.0f / AndroidUtilities.density, LayoutHelper.MATCH_PARENT, Gravity.RIGHT | Gravity.FILL_VERTICAL));
+        sideTabsContainer = new FrameLayout(context);
+        addView(sideTabsContainer, LayoutHelper.createFrame(64, LayoutHelper.MATCH_PARENT, Gravity.LEFT | Gravity.FILL_VERTICAL, 7, 7, 7, 7));
 
         topTabs = new UniversalRecyclerView(context, currentAccount, 0, this::fillHorizontalTabs, this::onTabClick, this::onTabLongClick, resourcesProvider) {
             private final GradientClip clip = new GradientClip();
-            private final AnimatedFloat animatedClip = new AnimatedFloat(this, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
+            private final AnimatedFloat animatedClipL = new AnimatedFloat(this, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
+            private final AnimatedFloat animatedClipR = new AnimatedFloat(this, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
             private final RectF lineRect = new RectF();
             private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final AnimatedFloat animateTab = new AnimatedFloat(this, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
             @Override
             protected void dispatchDraw(Canvas canvas) {
-                final float clipAlpha = animatedClip.set(canScrollHorizontally(-1));
-                if (clipAlpha > 0) {
+                final float clipAlphaL = animatedClipL.set(canScrollHorizontally(-1));
+                final float clipAlphaR = animatedClipR.set(canScrollHorizontally(1));
+                final boolean needClip = clipAlphaL > 0 || clipAlphaR > 0;
+                if (needClip) {
                     canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), 0xFF, Canvas.ALL_SAVE_FLAG);
                 }
                 drawPinnedBackground(canvas);
@@ -156,6 +188,8 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                     View child = getChildAt(i);
                     if (child instanceof HorizontalTabView) {
                         HorizontalTabView tab = (HorizontalTabView) child;
+                        if (tab.isAdd)
+                            continue;
                         if (tab.getTopicId() == currentTopicId) {
                             selectedTab = tab;
                         }
@@ -173,10 +207,16 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                     linePaint.setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
                     canvas.drawRoundRect(lineRect, dp(2), dp(2), linePaint);
                 }
-                if (clipAlpha > 0) {
+                if (needClip) {
                     canvas.save();
-                    AndroidUtilities.rectTmp.set(0, 0, dp(12), getHeight());
-                    clip.draw(canvas, AndroidUtilities.rectTmp, GradientClip.LEFT, clipAlpha);
+                    if (clipAlphaL > 0) {
+                        AndroidUtilities.rectTmp.set(0, 0, dp(12), getHeight());
+                        clip.draw(canvas, AndroidUtilities.rectTmp, GradientClip.LEFT, clipAlphaL);
+                    }
+                    if (clipAlphaR > 0) {
+                        AndroidUtilities.rectTmp.set(getWidth() - dp(12), 0, getWidth(), getHeight());
+                        clip.draw(canvas, AndroidUtilities.rectTmp, GradientClip.RIGHT, clipAlphaR);
+                    }
                     canvas.restore();
                     canvas.restore();
                 }
@@ -238,6 +278,18 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                 }
             }
         });
+
+
+        if (bot) {
+            botCreateTopicButtonVertical = new VerticalTabView(context, currentAccount, resourcesProvider);
+            botCreateTopicButtonVertical.setAll(true, false, currentTopicId == 0);
+            botCreateTopicButtonVertical.setOnClickListener(v -> {
+                onTopicSelected.run(0, false);
+            });
+            sideTabsContainer.addView(botCreateTopicButtonVertical, LayoutHelper.createFrame(64, 42, Gravity.LEFT | Gravity.TOP, 0, 48, 0, 0));
+        } else {
+            botCreateTopicButtonVertical = null;
+        }
 
         sideTabs = new UniversalRecyclerView(context, currentAccount, 0, this::fillVerticalTabs, this::onTabClick, this::onTabLongClick, resourcesProvider) {
             private final GradientClip clip = new GradientClip();
@@ -301,8 +353,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         sideTabs.adapter.setApplyBackground(false);
         sideTabs.setClipToPadding(false);
         sideTabs.setClipChildren(false);
-        sideTabs.setPadding(0, 0, 0, 0);
-        sideTabsContainer.addView(sideTabs, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, 48, 0, 0));
+        sideTabsContainer.addView(sideTabs, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, bot ? (48 + 42) : 48, 0, 0));
         sideTabs.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
@@ -312,119 +363,274 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             }
         });
 
-        button = new ImageView(context);
-        button.setImageResource(R.drawable.menu_sidebar);
-        button.setScaleType(ImageView.ScaleType.CENTER);
-        addView(button, LayoutHelper.createFrame(64, 48, Gravity.LEFT | Gravity.TOP));
-        ScaleStateListAnimator.apply(button);
-        button.setOnClickListener(v -> {
-            animateSidemenuTo(pendingSidemenu != null ? !pendingSidemenu : !sidemenuEnabled);
-        });
+        toggleButtonTop = createButton(context, R.drawable.menu_sidebar, this::onSideMenuButtonClick);
+        toggleButtonSide = createButton(context, R.drawable.menu_sidebar, this::onSideMenuButtonClick);
+        topTabsContainer.addView(toggleButtonTop, LayoutHelper.createFrame(64, TOP_TABS_HEIGHT, Gravity.LEFT | Gravity.TOP));
+        sideTabsContainer.addView(toggleButtonSide, LayoutHelper.createFrame(64, 48, Gravity.LEFT | Gravity.TOP));
 
-        closeButton = new ImageView(context);
-        closeButton.setImageResource(R.drawable.msg_select);
-        closeButton.setScaleType(ImageView.ScaleType.CENTER);
-        addView(closeButton, LayoutHelper.createFrame(64, 48, Gravity.LEFT | Gravity.TOP));
-        ScaleStateListAnimator.apply(closeButton);
-        closeButton.setOnClickListener(v -> {
-            sideTabs.allowReorder(false);
-            topTabs.allowReorder(false);
-            animateButton(false);
-            AndroidUtilities.updateVisibleRows(sideTabs);
-            AndroidUtilities.updateVisibleRows(topTabs);
-        });
-        closeButton.setAlpha(0.0f);
-        closeButton.setScaleX(0.4f);
-        closeButton.setScaleY(0.4f);
-        closeButton.setVisibility(View.GONE);
-
-        //if (!mono) {
-        //    MessagesController.getInstance(currentAccount).getTopicsController().preloadTopics(-dialogId);
-        //}
+        closeButtonTop = createButton(context, R.drawable.msg_select, this::onCloseButtonClick);
+        closeButtonSide = createButton(context, R.drawable.msg_select, this::onCloseButtonClick);
+        topTabsContainer.addView(closeButtonTop, LayoutHelper.createFrame(64, TOP_TABS_HEIGHT, Gravity.LEFT | Gravity.TOP));
+        sideTabsContainer.addView(closeButtonSide, LayoutHelper.createFrame(64, 48, Gravity.LEFT | Gravity.TOP));
 
         MessagesController.getInstance(currentAccount).getTopicsController().loadTopics(-dialogId, false, TopicsController.LOAD_TYPE_HASH_CHECK);
 
-        if (MessagesController.getInstance(currentAccount).getMainSettings().getBoolean("topicssidetabs" + dialogId, false)) {
+        SharedPreferences sp = MessagesController.getInstance(currentAccount).getMainSettings();
+        topicBottom = tabsEnabled && sp.getBoolean("topicssidetabsb" + dialogId, false);
+        updateToggleButtonTopIcon();
+        if (tabsEnabled && sp.getBoolean("topicssidetabs" + dialogId, false)) {
             sidemenuT = 1.0f;
             sidemenuEnabled = true;
         }
 
+        updateTabsHidden(false);
+        checkTopicsVisibility(false);
+        checkUi_closeButtonVisibility();
         updateSidemenuPosition();
         updateTabs();
     }
 
-    private void animateButton(boolean close) {
-        if (close) {
-            closeButton.setVisibility(View.VISIBLE);
-            closeButton.animate()
-                .alpha(1.0f)
-                .scaleX(1.0f)
-                .scaleY(1.0f)
-                .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                .setDuration(320)
-                .start();
-            button.setVisibility(View.VISIBLE);
-            button.animate()
-                .alpha(0.0f)
-                .scaleX(0.4f)
-                .scaleY(0.4f)
-                .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                .setDuration(320)
-                .withEndAction(() -> {
-                    button.setVisibility(View.GONE);
-                })
-                .start();
-        } else {
-            button.setVisibility(View.VISIBLE);
-            button.animate()
-                .alpha(1.0f)
-                .scaleX(1.0f)
-                .scaleY(1.0f)
-                .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                .setDuration(320)
-                .start();
-            closeButton.setVisibility(View.VISIBLE);
-            closeButton.animate()
-                .alpha(0.0f)
-                .scaleX(0.4f)
-                .scaleY(0.4f)
-                .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                .setDuration(320)
-                .withEndAction(() -> {
-                    closeButton.setVisibility(View.GONE);
-                })
-                .start();
-        }
+    private void checkTopicsVisibility(boolean animated) {
+        final ArrayList<TLRPC.TL_forumTopic> topicsList = MessagesController.getInstance(currentAccount).getTopicsController().getTopics(-dialogId);
+        animatorTopicsVisibility.setValue(topicsList != null && !topicsList.isEmpty() && !allTopicsHidden, animated);
     }
 
-    public void setBottomMargin(int margin) {
-        sideTabs.setPadding(0, 0, 0, margin);
+    private void onSideMenuButtonClick(View v) {
+        animateSidemenuTo(!sidemenuEnabled);
+    }
+
+    private void updateToggleButtonTopIcon() {
+        toggleButtonTop.setImageResource(!topicBottom ? R.drawable.menu_sidebar_left : R.drawable.menu_sidebar_top);
+    }
+
+    /** The tabs are shown at all, once there are topics: false where only the sidebar has them. */
+    public boolean areTabsEnabled() {
+        return tabsEnabled;
+    }
+
+    public boolean hasTopics() {
+        return animatorTopicsVisibility.getValue();
+    }
+
+    /** The server's sidebar flag turns the tabs off (and back on) while the chat is open. */
+    public void setTabsEnabled(boolean enabled) {
+        if (tabsEnabled == enabled) return;
+        tabsEnabled = enabled;
+        if (!enabled) {
+            animateSidemenuTo(false);
+        }
+        updateTabsHidden(true);
+    }
+
+    private void updateTabsHidden(boolean animated) {
+        animatorTabsHidden.setValue(!tabsEnabled || movingToTop, animated);
+    }
+
+    /** The tabs at the bottom go out of sight and come back at the top. */
+    private void moveToTop() {
+        if (movingToTop) return;
+        movingToTop = true;
+        updateTabsHidden(true);
+    }
+
+    private void onMovedOutOfSight() {
+        movingToTop = false;
+        topicBottom = false;
+        updateToggleButtonTopIcon();
+        toggleButtonSide.setImageResource(R.drawable.menu_sidebar_bottom);
+        MessagesController.getInstance(currentAccount).getMainSettings().edit()
+            .putBoolean("topicssidetabsb" + dialogId, false)
+            .apply();
+        updateTabsHidden(true);
+    }
+
+    private void onCloseButtonClick(View v) {
+        sideTabs.allowReorder(false);
+        topTabs.allowReorder(false);
+        animatorCloseButtonVisibility.setValue(false, true);
+        AndroidUtilities.updateVisibleRows(sideTabs);
+        AndroidUtilities.updateVisibleRows(topTabs);
+    }
+
+    private ImageView createButton(Context context, @DrawableRes int iconRes, View.OnClickListener onClickListener) {
+        ImageView button = new ImageView(context);
+        button.setImageResource(iconRes);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setOnClickListener(onClickListener);
+        ScaleStateListAnimator.apply(button);
+        return button;
+    }
+
+    private final BoolAnimator animatorCloseButtonVisibility = new BoolAnimator(0,
+        (a, b, c, d) -> checkUi_closeButtonVisibility(),
+        CubicBezierInterpolator.EASE_OUT_QUINT, 320);
+
+    private void checkUi_closeButtonVisibility() {
+        {
+            final float visibility = animatorCloseButtonVisibility.getFloatValue();
+
+            closeButtonTop.setAlpha(visibility);
+            closeButtonTop.setScaleX(lerp(0.4f, 1f, visibility));
+            closeButtonTop.setScaleY(lerp(0.4f, 1f, visibility));
+            closeButtonTop.setVisibility(visibility > 0 ? VISIBLE : GONE);
+
+            closeButtonSide.setAlpha(visibility);
+            closeButtonSide.setScaleX(lerp(0.4f, 1f, visibility));
+            closeButtonSide.setScaleY(lerp(0.4f, 1f, visibility));
+            closeButtonSide.setVisibility(visibility > 0 ? VISIBLE : GONE);
+        }
+        {
+            final float visibility = 1f - animatorCloseButtonVisibility.getFloatValue();
+
+            toggleButtonTop.setAlpha(visibility);
+            toggleButtonTop.setScaleX(lerp(0.4f, 1f, visibility));
+            toggleButtonTop.setScaleY(lerp(0.4f, 1f, visibility));
+            toggleButtonTop.setVisibility(visibility > 0 ? VISIBLE : GONE);
+
+            toggleButtonSide.setAlpha(visibility);
+            toggleButtonSide.setScaleX(lerp(0.4f, 1f, visibility));
+            toggleButtonSide.setScaleY(lerp(0.4f, 1f, visibility));
+            toggleButtonSide.setVisibility(visibility > 0 ? VISIBLE : GONE);
+        }
     }
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
+        if (sideTabsContainer.getVisibility() == VISIBLE) {
+            sideMenuBackgroundDrawable.setBounds(
+                    (int) (sideTabsContainer.getTranslationX()),
+                    (int) sideMenuBackgroundMarginTop,
+                    (int) (sideTabsContainer.getTranslationX() + dp(7 + 7 + 64)),
+                    (int) (getMeasuredHeight() - sideMenuBackgroundMarginBottom));
+            sideMenuBackgroundDrawable.draw(canvas);
+        }
+
         canvas.save();
         canvas.clipRect(0, 0, getWidth(), getHeight());
         super.dispatchDraw(canvas);
         canvas.restore();
     }
 
-    public boolean sidemenuEnabled;
-    public float sidemenuT = 0.0f;
-    public boolean sidemenuAnimating;
+
+    @Override
+    protected boolean drawChild(@NonNull Canvas canvas, View child, long drawingTime) {
+        canvas.save();
+        if (child == sideTabsContainer) {
+            canvas.clipPath(sideMenuBackgroundDrawable.getPath());
+        }
+        final boolean result = super.drawChild(canvas, child, drawingTime);
+        canvas.restore();
+        return result;
+    }
+
+    private BlurredBackgroundDrawable sideMenuBackgroundDrawable;
+    private float sideMenuBackgroundMarginBottom;
+    private float sideMenuBackgroundMarginTop;
+
+    public void setSideMenuBackgroundDrawable(BlurredBackgroundDrawable sideMenuBackgroundDrawable) {
+        this.sideMenuBackgroundDrawable = sideMenuBackgroundDrawable;
+        this.sideMenuBackgroundDrawable.setRadius(dp(16));
+        this.sideMenuBackgroundDrawable.setPadding(dp(7));
+    }
+
+
+
+
+    public void setSideMenuBackgroundMarginBottom(float margin) {
+        sideMenuBackgroundMarginBottom = margin;
+
+        checkSideTabsPadding(true);
+        invalidate();
+    }
+
+    public void setSideMenuBackgroundMarginTop(float margin) {
+        sideMenuBackgroundMarginTop = margin;
+        sideTabsContainer.setTranslationY(margin);
+
+        checkSideTabsPadding(true);
+        invalidate();
+    }
+
+    private void checkSideTabsPadding(final boolean force) {
+        final int oldPadding = sideTabsContainer.getPaddingBottom();
+        final int padding = Math.round(sideMenuBackgroundMarginBottom + sideMenuBackgroundMarginTop);
+
+        if (oldPadding == padding) {
+            return;
+        }
+
+        if (force) {
+            sideTabsContainer.setPadding(0, 0, 0, padding);
+            return;
+        }
+
+        if (padding < oldPadding) {
+            sideTabsContainer.setPadding(0, 0, 0, 0);
+        }
+    }
+
+    private Runnable onUpdateSideMenuPosition;
+
+    public void doOnUpdateSideMenuPosition(Runnable runnable) {
+        onUpdateSideMenuPosition = runnable;
+    }
+
+    private boolean sidemenuEnabled;
+    private float sidemenuT = 0.0f;
+    private boolean sidemenuAnimating;
+    private boolean toggleColorsApplied;
+    private int toggleTopColor, toggleSideColor;
+
+    private void applyToggleButtonColors() {
+        final int gray = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
+        final int accent = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
+        final int topColor = ColorUtils.blendARGB(gray, accent, 1f - sidemenuT);
+        final int sideColor = ColorUtils.blendARGB(gray, accent, sidemenuT);
+        final boolean force = !toggleColorsApplied;
+        toggleColorsApplied = true;
+        if (toggleButtonTop != null && (force || topColor != toggleTopColor)) {
+            toggleButtonTop.setColorFilter(new PorterDuffColorFilter(topColor, PorterDuff.Mode.SRC_IN));
+        }
+        toggleTopColor = topColor;
+        if (toggleButtonSide != null && (force || sideColor != toggleSideColor)) {
+            toggleButtonSide.setColorFilter(new PorterDuffColorFilter(sideColor, PorterDuff.Mode.SRC_IN));
+        }
+        toggleSideColor = sideColor;
+    }
+
+    @Override
+    public void updateColors() {
+        try {
+            applyToggleButtonColors();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    @Override
+    public void addColorKeys(HashSet<Integer> colors) {
+        colors.add(Theme.key_windowBackgroundWhiteGrayText2);
+    }
+
     public void updateSidemenuPosition() {
-        topTabsContainer.setTranslationY(-dp(48) * sidemenuT);
-        topTabsContainer.setAlpha(lerp(1.0f, 0.85f, sidemenuT));
-        topTabsContainer.setVisibility(sidemenuT >= 1.0f ? View.GONE : View.VISIBLE);
-        topTabsShadowView.setTranslationY(-dp(48 + 3) * sidemenuT);
-        topTabsShadowView.setAlpha(1.0f - sidemenuT);
-        topTabsShadowView.setVisibility(sidemenuT >= 1.0f ? View.GONE : View.VISIBLE);
+        if (onUpdateSideMenuPosition != null) {
+            onUpdateSideMenuPosition.run();
+        }
 
-        sideTabsContainer.setTranslationX(-dp(64) * (1.0f - sidemenuT));
-        sideTabsContainer.setVisibility(sidemenuT <= 0.0f ? View.GONE : View.VISIBLE);
-        sideTabsShadowView.setVisibility(sidemenuT <= 0.0f ? View.GONE : View.VISIBLE);
 
-        button.setColorFilter(new PorterDuffColorFilter(
+        final float topVisibility = getTabsVisibility(Position.TOP);
+        topTabsContainer.setTranslationY(-dp(48) * (1f - topVisibility));
+        topTabsContainer.setAlpha(lerp(1f, .85f, sidemenuT) * animatorTopicsVisibility.getFloatValue());
+        topTabsContainer.setVisibility(topVisibility > 0 ? VISIBLE : GONE);
+        topTabsShadowView.setTranslationY(-dp(51) * (1f - topVisibility));
+        topTabsShadowView.setAlpha(topVisibility);
+        topTabsShadowView.setVisibility(topVisibility > 0 ? VISIBLE : GONE);
+
+        final float leftTabsVisibility = getTabsVisibility(Position.LEFT);
+        sideTabsContainer.setTranslationX(lerp(-dp(64 + 7 + 7), 0, leftTabsVisibility));
+        sideTabsContainer.setVisibility(leftTabsVisibility > 0 ? VISIBLE : GONE);
+
+        toggleButtonTop.setColorFilter(new PorterDuffColorFilter(
             ColorUtils.blendARGB(
                 Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider),
                 Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
@@ -432,61 +638,65 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             ),
             PorterDuff.Mode.SRC_IN
         ));
-        closeButton.setColorFilter(new PorterDuffColorFilter(
+        toggleButtonSide.setColorFilter(new PorterDuffColorFilter(
+                ColorUtils.blendARGB(
+                        Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider),
+                        Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
+                        sidemenuT
+                ),
+                PorterDuff.Mode.SRC_IN
+        ));
+        closeButtonTop.setColorFilter(new PorterDuffColorFilter(
             Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
             PorterDuff.Mode.SRC_IN
         ));
+        closeButtonSide.setColorFilter(new PorterDuffColorFilter(
+                Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
+                PorterDuff.Mode.SRC_IN
+        ));
+
+        invalidate();
     }
 
-    private Boolean pendingSidemenu;
+
     private ValueAnimator animator;
     private void animateSidemenuTo(boolean side) {
         if (sidemenuEnabled == side) return;
-        if (animator != null) {
-            animator.cancel();
-            if (sidemenuAnimating) {
-                pendingSidemenu = side;
-                return;
-            }
-        }
         sidemenuEnabled = side;
+        ValueAnimator previousAnimator = animator;
+        animator = null;
+        if (previousAnimator != null) previousAnimator.cancel();
         sidemenuAnimating = true;
-        animator = ValueAnimator.ofFloat(sidemenuT, side ? 1.0f : 0.0f);
-        animator.addUpdateListener(anm -> {
-            sidemenuT = (float) anm.getAnimatedValue();
+        final ValueAnimator sideAnimator = animator = ValueAnimator.ofFloat(sidemenuT, side ? 1f : 0f);
+        sideAnimator.addUpdateListener(animation -> {
+            if (animator != sideAnimator) return;
+            sidemenuT = (float) animation.getAnimatedValue();
             updateSidemenuPosition();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
+        sideAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (animator == animation) {
-                    sidemenuT = side ? 1.0f : 0.0f;
-                    updateSidemenuPosition();
-                    sidemenuAnimating = false;
-                    animator = null;
-                    MessagesController.getInstance(currentAccount).getMainSettings().edit().putBoolean("topicssidetabs" + dialogId, sidemenuEnabled).apply();
-                    if (pendingSidemenu != null && side != pendingSidemenu) {
-                        final boolean newValue = pendingSidemenu;
-                        pendingSidemenu = null;
-                        animateSidemenuTo(newValue);
-                    }
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (isLoadingVisible()) {
-                            loadMore();
-                        }
-                    });
-                }
+                if (animator != animation) return;
+                animator = null;
+                sidemenuAnimating = false;
+                sidemenuT = side ? 1f : 0f;
+                updateSidemenuPosition();
+                MessagesController.getInstance(currentAccount).getMainSettings().edit()
+                    .putBoolean("topicssidetabs" + dialogId, sidemenuEnabled).apply();
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (isLoadingVisible()) loadMore();
+                });
             }
         });
-//        animator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-//        animator.setDuration(320);
-        animator.setInterpolator(ChatListItemAnimator.DEFAULT_INTERPOLATOR);
-        animator.setDuration(ChatListItemAnimator.DEFAULT_DURATION);
-        animator.start();
+        sideAnimator.setInterpolator(ChatListItemAnimator.DEFAULT_INTERPOLATOR);
+        sideAnimator.setDuration(ChatListItemAnimator.DEFAULT_DURATION);
+        sideAnimator.start();
     }
 
     private long currentTopicId;
     private void updateTabs() {
+        checkTopicsVisibility(true);
+
         boolean wasOnLeft = !topTabs.canScrollHorizontally(-1);
         topTabs.adapter.update(true);
         if (wasOnLeft) {
@@ -507,11 +717,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.savedMessagesDialogsUpdate) {
-            if ((Long) args[0] != dialogId)
-                return;
-            updateTabs();
-        } else if (id == NotificationCenter.topicsDidLoaded) {
+        if (id == NotificationCenter.topicsDidLoaded) {
             if ((Long) args[0] != -dialogId)
                 return;
             updateTabs();
@@ -539,25 +745,29 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         setAttached(true);
+        updateSidemenuPosition();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         setAttached(false);
+        ValueAnimator previousAnimator = animator;
+        animator = null;
+        if (previousAnimator != null) previousAnimator.cancel();
+        sidemenuAnimating = false;
+        sidemenuT = sidemenuEnabled ? 1f : 0f;
     }
 
     private boolean notificationsAttached;
     private void setAttached(boolean attach) {
         if (notificationsAttached == attach) return;
         if (notificationsAttached = attach) {
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.savedMessagesDialogsUpdate);
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.topicsDidLoaded);
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.updateInterfaces);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.topicsDidLoaded);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.updateInterfaces);
             MessagesController.getInstance(currentAccount).getTopicsController().onTopicFragmentResume(-dialogId);
         } else {
             MessagesController.getInstance(currentAccount).getTopicsController().onTopicFragmentPause(-dialogId);
-            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.savedMessagesDialogsUpdate);
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.topicsDidLoaded);
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.updateInterfaces);
         }
@@ -565,12 +775,17 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
 
     private void fillVerticalTabs(ArrayList<UItem> items, UniversalAdapter adapter) {
         final TLRPC.Chat currentChat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+        final TLRPC.User currentUser = MessagesController.getInstance(currentAccount).getUser(dialogId);
         final TopicsController controller = MessagesController.getInstance(currentAccount).getTopicsController();
         final ArrayList<TLRPC.TL_forumTopic> topics = controller.getTopics(-dialogId);
-        items.add(VerticalTabView.Factory.asAll(mono).setChecked(currentTopicId == 0));
+        if (!bot) {
+            items.add(VerticalTabView.Factory.asAll(bot, mono).setChecked(currentTopicId == 0));
+        }
+
         boolean reorder = false;
         if (topics != null) {
             for (TLRPC.TL_forumTopic topic : topics) {
+                if (bot && topic.id == 1) continue;
                 if (excludeTopics.contains(topic.id)) continue;
                 if (!topic.pinned && reorder) {
                     adapter.reorderSectionEnd();
@@ -590,19 +805,22 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             items.add(VerticalTabView.Factory.asLoading(-3));
             items.add(VerticalTabView.Factory.asLoading(-4));
         }
-        if (!mono && ChatObject.canCreateTopic(currentChat)) {
+        if (!bot && !mono && (currentChat != null && ChatObject.canCreateTopic(currentChat) || UserObject.isBotForumWithEditableTopics(currentUser))) {
             items.add(VerticalTabView.Factory.asAdd(false));
         }
     }
 
     private void fillHorizontalTabs(ArrayList<UItem> items, UniversalAdapter adapter) {
         final TLRPC.Chat currentChat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+        final TLRPC.User currentUser = MessagesController.getInstance(currentAccount).getUser(dialogId);
         final TopicsController controller = MessagesController.getInstance(currentAccount).getTopicsController();
         final ArrayList<TLRPC.TL_forumTopic> topics = controller.getTopics(-dialogId);
-        items.add(HorizontalTabView.Factory.asAll(mono).setChecked(currentTopicId == 0));
+        items.add(HorizontalTabView.Factory.asAll(bot, mono).setChecked(currentTopicId == 0));
+
         boolean reorder = false;
         if (topics != null) {
             for (TLRPC.TL_forumTopic topic : topics) {
+                if (bot && topic.id == 1) continue;
                 if (excludeTopics.contains(topic.id)) continue;
                 if (!topic.pinned && reorder) {
                     adapter.reorderSectionEnd();
@@ -622,7 +840,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             items.add(HorizontalTabView.Factory.asLoading(-3));
             items.add(HorizontalTabView.Factory.asLoading(-4));
         }
-        if (!mono && ChatObject.canCreateTopic(currentChat)) {
+        if (!bot && !mono && (currentChat != null && ChatObject.canCreateTopic(currentChat) || UserObject.isBotForumWithEditableTopics(currentUser))) {
             items.add(HorizontalTabView.Factory.asAdd());
         }
     }
@@ -672,17 +890,24 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
     private boolean onTabLongClick(UItem item, View view, int position, float x, float y) {
         if (sideTabs.isReorderAllowed() || topTabs.isReorderAllowed()) return false;
         if (item.object instanceof TLRPC.TL_forumTopic) {
-            final TLRPC.TL_forumTopic topic = (TLRPC.TL_forumTopic) item.object;
+            return showTopicOptions((TLRPC.TL_forumTopic) item.object, view, false);
+        }
+        return false;
+    }
+
+    /** The topic's menu, over its tab, or over its row in the side panel (TopicsSidePanel), where there is no reordering. */
+    public boolean showTopicOptions(TLRPC.TL_forumTopic topic, View view, boolean fromSidePanel) {
+        {
             final MessagesController messagesController = MessagesController.getInstance(currentAccount);
-            final TLRPC.Chat currentChat = messagesController.getChat(-dialogId);
+            final TLRPC.Chat currentChat = dialogId < 0 ? messagesController.getChat(-dialogId) : null;
+            final TLRPC.User currentUser = dialogId > 0 ? messagesController.getUser(dialogId) : null;
             final ItemOptions options = ItemOptions.makeOptions(fragment, view, true);
 
             if (ChatObject.isMonoForum(currentChat)) {
                 final long topicId = DialogObject.getPeerDialogId(topic.from_id);
                 if (topicId == 0 || !ChatObject.canManageMonoForum(currentAccount, currentChat)) {
                     return false;
-                };
-
+                }
                 options.add(
                     R.drawable.msg_clear,
                     getString(R.string.ClearHistory),
@@ -709,9 +934,9 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                     options.add(R.drawable.msg_remove, getString(R.string.BanUserMonoforum), null);
                     ActionBarMenuSubItem subitem = options.getLast();
                     subitem.setVisibility(View.GONE);
-                    MessagesController.getInstance(currentAccount).checkIsInChat(true, channel, user, (isInChat, currentAdminRights, rank) -> {
+                    MessagesController.getInstance(currentAccount).getChannelParticipant(channel, user, participant -> {
                         AndroidUtilities.runOnUIThread(() -> {
-                            final boolean banned = !isInChat;
+                            final boolean banned = participant instanceof TLRPC.TL_channelParticipantBanned && participant.banned_rights != null && participant.banned_rights.view_messages;
                             subitem.setVisibility(View.VISIBLE);
                             subitem.setText(getString(banned ? R.string.UnbanUserMonoforum : R.string.BanUserMonoforum));
                             subitem.setOnClickListener(v -> {
@@ -741,7 +966,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                     });
                 }
             } else {
-                if (ChatObject.canManageTopics(currentChat)) {
+                if (ChatObject.canManageTopics(currentChat) || UserObject.isBotForumWithEditableTopics(currentUser)) {
                     options.add(
                             topic.pinned ? R.drawable.msg_unpin : R.drawable.msg_pin,
                             getString(topic.pinned ? R.string.DialogUnpin : R.string.DialogPin),
@@ -752,19 +977,26 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                             }
                     );
 
-                    if (topic.pinned) {
+                    if (topic.pinned && !fromSidePanel) {
                         options.add(
                                 R.drawable.tabs_reorder,
                                 getString(R.string.FilterReorder),
                                 () -> {
                                     sideTabs.allowReorder(true);
                                     topTabs.allowReorder(true);
-                                    animateButton(true);
+                                    animatorCloseButtonVisibility.setValue(true, true);
                                     AndroidUtilities.updateVisibleRows(topTabs);
                                     AndroidUtilities.updateVisibleRows(sideTabs);
                                 }
                         );
                     }
+                }
+
+                if (ChatObject.canManageTopics(currentChat) || UserObject.isBotForumWithEditableTopics(currentUser)) {
+                    options.add(R.drawable.outline_profile_edit_24, getString(R.string.EditTopic), () -> {
+                        options.dismiss();
+                        fragment.presentFragment(TopicCreateFragment.create(-dialogId, topic.id));
+                    });
                 }
 
                 final ItemOptions muteOptions = ChatNotificationsPopupWrapper.addAsItemOptions(fragment, options, dialogId, topic.id);
@@ -784,7 +1016,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                             }
                         }
                 );
-                if (ChatObject.canManageTopic(currentAccount, currentChat, topic)) {
+                if (ChatObject.canManageTopic(currentAccount, currentChat, topic) && !UserObject.isBotForum(currentUser)) {
                     options.add(
                             topic.closed ? R.drawable.msg_topic_restart : R.drawable.msg_topic_close,
                             topic.closed ? getString(R.string.RestartTopic) : getString(R.string.CloseTopic),
@@ -807,13 +1039,16 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             if (view instanceof HorizontalTabView) {
                 options.setScrimViewBackground(Theme.createRoundRectDrawable(dp(5), dp(5), 0, 0, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider)));
                 options.translate(dp(16), 0);
+            } else if (fromSidePanel) {
+                options.setScrimViewBackground(Theme.createRoundRectDrawable(dp(16), Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider)));
+                // the menu's right edge on the row's: right in the swipeback container too, which is as wide as the mute submenu
+                options.setGravity(Gravity.RIGHT);
             } else {
                 options.setScrimViewBackground(Theme.createRoundRectDrawable(0, dp(5), dp(5), 0, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider)));
             }
             options.show();
             return true;
         }
-        return false;
     }
 
     public TLRPC.TL_forumTopic getTopic(long id) {
@@ -832,6 +1067,9 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         topTabs.adapter.update(true);
         topTabs.invalidate();
         sideTabs.adapter.update(true);
+        if (botCreateTopicButtonVertical != null) {
+            botCreateTopicButtonVertical.setAll(true, false, topicId == 0);
+        }
     }
 
     private Utilities.Callback2<Integer, Boolean> onTopicSelected;
@@ -859,7 +1097,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         onDialogSelected = listener;
     }
 
-    public static class VerticalTabView extends FrameLayout {
+    public static class VerticalTabView extends FrameLayout implements Theme.Colorable {
 
         private final int currentAccount;
         private final Theme.ResourcesProvider resourcesProvider;
@@ -870,6 +1108,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         private final AnimatedTextView.AnimatedTextDrawable counterText;
         private final FrameLayout imageLayoutView;
         private final BackupImageView imageView;
+        private BotNewTopicDrawable botNewTopicDrawable;
         private final AvatarDrawable avatarDrawable;
         private final TextView textView;
         private final View lineView;
@@ -962,7 +1201,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             layout.addView(imageLayoutView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
             imageView = new BackupImageView(context);
-            imageLayoutView.addView(imageView, imageViewParams = LayoutHelper.createFrame(30, 30, Gravity.CENTER));
+            imageLayoutView.addView(imageView, imageViewParams = LayoutHelper.createFrame(34, 34, Gravity.CENTER));
             avatarDrawable = new AvatarDrawable();
 
             textView = new TextView(context);
@@ -972,10 +1211,11 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             textView.setTypeface(AndroidUtilities.bold());
             textView.setMaxLines(3);
             textView.setEllipsize(TextUtils.TruncateAt.END);
-            layout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 4, 0, 4, 4));
+            layout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 4, 0, 4, 0));
+            layout.setPadding(0, 0, 0, dp(4));
 
             lineView = new ImageView(context);
-            lineView.setBackground(Theme.createRoundRectDrawable(dp(2.33f), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)));
+            ThemeBind.fillBackground(lineView, Theme.createRoundRectDrawable(dp(2.33f), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
             addView(lineView, LayoutHelper.createFrame(6, LayoutHelper.MATCH_PARENT, Gravity.FILL_VERTICAL | Gravity.LEFT, -3, 3, 0, 3));
             lineView.setTranslationX(-dp(3));
             lineView.setVisibility(View.GONE);
@@ -1014,7 +1254,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                 counterBackgroundColorKey = Theme.key_dialogReactionMentionBackground;
                 if (reactionString == null) {
                     final SpannableStringBuilder sb = new SpannableStringBuilder("❤️");
-                    final ColoredImageSpan span = new ColoredImageSpan(R.drawable.reactionchatslist);
+                    final ColoredImageSpan span = new ColoredImageSpan(R.drawable.mini_like_filled);
                     span.setScale(0.8f, 0.8f);
                     span.spaceScaleX = 0.5f;
                     span.translate(-dp(3), 0);
@@ -1026,7 +1266,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                 counterBackgroundColorKey = muted ? Theme.key_chats_unreadCounterMuted : Theme.key_chats_unreadCounter;
                 if (mentionString == null) {
                     final SpannableStringBuilder sb = new SpannableStringBuilder("@");
-                    final ColoredImageSpan span = new ColoredImageSpan(R.drawable.mentionchatslist);
+                    final ColoredImageSpan span = new ColoredImageSpan(R.drawable.mini_mention_filled_16);
                     span.setScale(0.8f, 0.8f);
                     span.spaceScaleX = 0.5f;
                     span.translate(-dp(3), 0);
@@ -1075,15 +1315,24 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             counterAnimator.start();
         }
 
-        public void setAll(boolean mono, boolean selected) {
+        public void setAll(boolean bot, boolean mono, boolean selected) {
             setLayout(mono);
             this.topicId = -1;
             this.staticImage = true;
             this.isAdd = false;
-            textView.setText(getString(R.string.AllTopicsSide));
+            textView.setText(getString(bot ? R.string.BotForumNewTopic : R.string.AllTopicsSide));
+            textView.setVisibility(bot ? GONE : VISIBLE);
             imageView.clearImage();
             imageView.setAnimatedEmojiDrawable(null);
-            imageView.setImageResource(R.drawable.other_chats);
+            if (bot) {
+                BotNewTopicDrawable drawable = new BotNewTopicDrawable(getContext());
+                drawable.setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+                imageView.setImageDrawable(drawable);
+                botNewTopicDrawable = drawable;
+            } else {
+                imageView.setImageResource(R.drawable.other_chats);
+                botNewTopicDrawable = null;
+            }
             imageView.setScaleX(1f);
             imageView.setScaleY(1f);
             setSelected(selected);
@@ -1101,6 +1350,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             this.staticImage = true;
             this.isAdd = true;
             textView.setText(getString(R.string.NewTopic));
+            textView.setVisibility(VISIBLE);
             imageView.clearImage();
             imageView.setAnimatedEmojiDrawable(null);
             imageView.setImageResource(R.drawable.emoji_tabs_new3);
@@ -1124,6 +1374,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             span.setScaleY(0.75f);
             sb.setSpan(span, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             textView.setText(sb);
+            textView.setVisibility(VISIBLE);
             imageView.clearImage();
             imageView.setAnimatedEmojiDrawable(null);
             if (loadingDrawable == null) {
@@ -1156,17 +1407,21 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             this.topicId = topic.id;
             this.isAdd = false;
             textView.setText(topic.title);
+            textView.setVisibility(VISIBLE);
             if (topic.id == 1) {
                 this.staticImage = true;
                 imageView.clearImage();
+                imageView.setAnimatedEmojiDrawable(null);
                 imageView.setImageResource(R.drawable.msg_filled_general);
                 imageView.setScaleX(0.66f);
                 imageView.setScaleY(0.66f);
             } else if (topic.icon_emoji_id != 0) {
+                imageView.clearImage();
                 imageView.setAnimatedEmojiDrawable(AnimatedEmojiDrawable.make(UserConfig.selectedAccount, AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW, topic.icon_emoji_id));
                 imageView.setScaleX(1f);
                 imageView.setScaleY(1f);
             } else {
+                imageView.setAnimatedEmojiDrawable(null);
                 imageView.setImageDrawable(ForumUtilities.createTopicDrawable(topic, false));
                 imageView.setScaleX(1f);
                 imageView.setScaleY(1f);
@@ -1184,12 +1439,53 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             updateState();
         }
 
+        @Override
+        public void updateColors() {
+            try {
+                if (textView != null) {
+                    textView.setTextColor(ColorUtils.blendARGB(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), isAdd ? 1.0f : selectT));
+                }
+                if (imageView != null) {
+                    final int color = ColorUtils.blendARGB(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), isAdd ? 1.0f : selectT);
+                    if (!imageColorApplied || color != imageColor || staticImage != imageColorStatic) {
+                        updateImageColor();
+                    }
+                }
+                if (botNewTopicDrawable != null) {
+                    botNewTopicDrawable.setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+                    if (imageView != null) {
+                        imageView.invalidate();
+                    }
+                }
+                if (loadingDrawable != null) {
+                    final int textColor = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
+                    loadingDrawable.setColors(
+                        Theme.multAlpha(textColor, .15f),
+                        Theme.multAlpha(textColor, .5f),
+                        Theme.multAlpha(textColor, .6f),
+                        Theme.multAlpha(textColor, .15f)
+                    );
+                    loadingDrawable.stroke = false;
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_windowBackgroundWhiteGrayText2);
+        }
+
         private void updateImageColor() {
             final int color = ColorUtils.blendARGB(
                 Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider),
                 Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
                 isAdd ? 1.0f : selectT
             );
+            imageColorApplied = true;
+            imageColor = color;
+            imageColorStatic = staticImage;
             if (!staticImage) {
                 imageView.setColorFilter(null);
             } else {
@@ -1199,6 +1495,9 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             imageView.invalidate();
         }
 
+        private boolean imageColorApplied, imageColorStatic;
+        private int imageColor;
+
         public void setMf(TLRPC.TL_forumTopic dialog, boolean selected) {
             setLayout(true);
             this.isAdd = false;
@@ -1207,6 +1506,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             final boolean animated = dialogId == topicId;
             topicId = dialogId;
             textView.setText(DialogObject.getName(dialogId));
+            textView.setVisibility(VISIBLE);
             if (dialogId >= 0) {
                 TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
                 avatarDrawable.setInfo(user);
@@ -1276,7 +1576,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             static { setup(new Factory()); }
 
             @Override
-            public VerticalTabView createView(Context context, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
+            public VerticalTabView createView(Context context, RecyclerListView listView, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
                 return new VerticalTabView(context, currentAccount, resourcesProvider);
             }
 
@@ -1289,7 +1589,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                     if (item.longValue == -2) {
                         cell.setAdd(item.accent, item.checked);
                     } else {
-                        cell.setAll(item.accent, item.checked);
+                        cell.setAll((item.flags & 1) != 0, item.accent, item.checked);
                     }
                 } else if (item.object instanceof TLRPC.TL_forumTopic) {
                     if (!item.withUsername) {
@@ -1301,12 +1601,13 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                 cell.setReorder(listView != null && listView.isReorderAllowed() && cell.pinned);
             }
 
-            public static UItem asAll(boolean monoforum) {
+            public static UItem asAll(boolean botforum, boolean monoforum) {
                 UItem item = UItem.ofFactory(Factory.class);
                 item.id = 0;
                 item.longValue = 0;
                 item.object = null;
                 item.accent = monoforum;
+                item.flags = botforum ? 1 : 0;
                 return item;
             }
 
@@ -1341,7 +1642,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         }
     }
 
-    public static class HorizontalTabView extends FrameLayout {
+    public static class HorizontalTabView extends FrameLayout implements Theme.Colorable {
 
         private final int currentAccount;
         private final Theme.ResourcesProvider resourcesProvider;
@@ -1350,6 +1651,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         private final LinkSpanDrawable.LinksTextView textView;
         private final AnimatedTextView.AnimatedTextDrawable counterText;
         private final View counterView;
+        private final ImageView imageView;
 
         private boolean reorder;
         public void setReorder(boolean value) {
@@ -1389,6 +1691,8 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 12, 0, 12, 0));
             ScaleStateListAnimator.apply(textView);
 
+            imageView = new ImageView(context);
+            addView(imageView, LayoutHelper.createFrame(34, 34, Gravity.CENTER));
             counterText = new AnimatedTextView.AnimatedTextDrawable();
             counterText.setTextSize(dp(11));
             counterText.setTypeface(AndroidUtilities.bold());
@@ -1407,18 +1711,20 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                 @Override
                 protected void dispatchDraw(@NonNull Canvas canvas) {
                     final float counterAlpha = counterText.isNotEmpty();
-                    final float counterScale = lerp(.6f, 1.0f, counterAlpha);
-                    final float width = Math.max(dp(16.66f), counterText.getCurrentWidth() + dp(10));
-                    AndroidUtilities.rectTmp.set(0, 0, width, getHeight());
-                    canvas.save();
-                    canvas.scale(counterScale, counterScale, AndroidUtilities.rectTmp.centerX(), AndroidUtilities.rectTmp.centerY());
-                    canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(8.33f), dp(8.33f), backgroundPaint.setByKey(counterBackgroundColorKey).blendTo(getTextColor(), selectT).multAlpha(counterAlpha));
-                    canvas.translate(0, -dp(1));
-                    counterText.setBounds(AndroidUtilities.rectTmp);
-                    counterText.setAlpha((int) (0xFF * counterAlpha));
-                    counterText.setTextColor(Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider));
-                    counterText.draw(canvas);
-                    canvas.restore();
+                    if (counterAlpha > 0) {
+                        final float counterScale = lerp(.6f, 1.0f, counterAlpha);
+                        final float width = Math.max(dp(16.66f), counterText.getCurrentWidth() + dp(10));
+                        AndroidUtilities.rectTmp.set(0, 0, width, getHeight());
+                        canvas.save();
+                        canvas.scale(counterScale, counterScale, AndroidUtilities.rectTmp.centerX(), AndroidUtilities.rectTmp.centerY());
+                        canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(8.33f), dp(8.33f), backgroundPaint.setByKey(counterBackgroundColorKey).blendTo(getTextColor(), selectT).multAlpha(counterAlpha));
+                        canvas.translate(0, -dp(1));
+                        counterText.setBounds(AndroidUtilities.rectTmp);
+                        counterText.setAlpha((int) (0xFF * counterAlpha));
+                        counterText.setTextColor(Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider));
+                        counterText.draw(canvas);
+                        canvas.restore();
+                    }
                     super.dispatchDraw(canvas);
                 }
 
@@ -1455,6 +1761,10 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
             final int w = right - left;
             final int h = bottom - top;
+
+            final int ix = (w - imageView.getMeasuredWidth()) / 2;
+            final int iy = (h - imageView.getMeasuredHeight()) / 2;
+            imageView.layout(ix, iy, ix + imageView.getMeasuredWidth(), iy + imageView.getMeasuredHeight());
             textView.layout(dp(12), h / 2 - textView.getMeasuredHeight() / 2, dp(12) + textView.getMeasuredWidth(), h / 2 + textView.getMeasuredHeight() / 2);
             if (counterText.getAnimateToWidth() > 0) {
                 counterView.layout(w - dp(12) - counterView.getMeasuredWidth(), h / 2 - counterView.getMeasuredHeight() / 2, w - dp(12), h / 2 + counterView.getMeasuredHeight() / 2);
@@ -1485,12 +1795,20 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         }
 
         private boolean staticImage = false;
-        public void setAll(boolean mono, boolean selected) {
+        public void setAll(boolean bot, boolean mono, boolean selected) {
             setLayout(mono);
             this.topicId = 0;
             this.isAdd = false;
             this.staticImage = true;
-            textView.setText(getString(R.string.AllTopicsShort));
+            imageView.setVisibility(bot ? VISIBLE : GONE);
+            if (bot) {
+                BotNewTopicDrawable drawable = new BotNewTopicDrawable(getContext());
+                drawable.setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+                imageView.setImageDrawable(drawable);
+            }
+
+            textView.setText(getString(bot ? R.string.BotForumNewTopic : R.string.AllTopicsShort));
+            textView.setVisibility(bot ? GONE : VISIBLE);
             setSelected(selected);
             updateTextColor();
             setCounter(true, 0, false, false, false);
@@ -1502,6 +1820,8 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             this.topicId = 0;
             this.isAdd = true;
             this.staticImage = false;
+            this.imageView.setVisibility(GONE);
+            this.textView.setVisibility(VISIBLE);
             SpannableStringBuilder sb = new SpannableStringBuilder("e\u200B");
             sb.setSpan(new ColoredImageSpan(R.drawable.menu_topic_add), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             textView.setText(sb);
@@ -1515,6 +1835,8 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             setLayout(false);
             this.topicId = -1;
             this.staticImage = true;
+            this.imageView.setVisibility(GONE);
+            this.textView.setVisibility(VISIBLE);
             final SpannableStringBuilder sb = new SpannableStringBuilder("x");
             final LoadingSpan span = new LoadingSpan(textView, dp(42));
             span.setScaleY(.95f);
@@ -1531,6 +1853,8 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             final boolean animated = this.topicId == topic.id;
             this.topicId = topic.id;
             this.staticImage = false;
+            this.imageView.setVisibility(GONE);
+            this.textView.setVisibility(VISIBLE);
             SpannableStringBuilder sb = new SpannableStringBuilder();
             if (topic.id == 1) {
                 sb.append("#");
@@ -1557,6 +1881,27 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             setPinned(topic.pinned, animated);
         }
 
+        @Override
+        public void updateColors() {
+            try {
+                if (textView != null && counterView != null) {
+                    updateTextColor();
+                }
+                if (imageView != null && imageView.getDrawable() instanceof BotNewTopicDrawable) {
+                    ((BotNewTopicDrawable) imageView.getDrawable()).setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+                    imageView.invalidate();
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_windowBackgroundWhiteGrayText2);
+            colors.add(Theme.key_featuredStickers_addButton);
+        }
+
         private void updateTextColor() {
             final int color = getTextColor();
             textView.setTextColor(color);
@@ -1575,6 +1920,8 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             final boolean animated = this.topicId == dialogId;
             this.topicId = dialogId;
             this.staticImage = false;
+            this.imageView.setVisibility(GONE);
+            this.textView.setVisibility(VISIBLE);
             if (avatarSpan == null) {
                 avatarSpan = new AvatarSpan(textView, currentAccount, 18);
                 avatarSpan.usePaintAlpha = false;
@@ -1636,7 +1983,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                 counterBackgroundColorKey = Theme.key_dialogReactionMentionBackground;
                 if (reactionString == null) {
                     final SpannableStringBuilder sb = new SpannableStringBuilder("❤️");
-                    final ColoredImageSpan span = new ColoredImageSpan(R.drawable.reactionchatslist);
+                    final ColoredImageSpan span = new ColoredImageSpan(R.drawable.mini_like_filled);
                     span.setScale(0.8f, 0.8f);
                     span.spaceScaleX = 0.5f;
                     span.translate(-dp(3), 0);
@@ -1648,7 +1995,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                 counterBackgroundColorKey = muted ? Theme.key_chats_unreadCounterMuted : Theme.key_chats_unreadCounter;
                 if (mentionString == null) {
                     final SpannableStringBuilder sb = new SpannableStringBuilder("@");
-                    final ColoredImageSpan span = new ColoredImageSpan(R.drawable.mentionchatslist);
+                    final ColoredImageSpan span = new ColoredImageSpan(R.drawable.mini_mention_filled_16);
                     span.setScale(0.8f, 0.8f);
                     span.spaceScaleX = 0.5f;
                     span.translate(-dp(3), 0);
@@ -1701,6 +2048,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             counterAnimator.start();
         }
 
+
         private int getMeasuringWidth() {
             final int counterWidth = (int) Math.max(dp(16.66f), counterText.getAnimateToWidth() + dp(10));
             return (int) (dp(12) + textView.getMeasuredWidth() + (counterText.getAnimateToWidth() > 0 ? dp(4.66f) + counterWidth : 0) + dp(12));
@@ -1711,7 +2059,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             textView.measure(widthMeasureSpec, heightMeasureSpec);
             super.onMeasure(
                 MeasureSpec.makeMeasureSpec(getMeasuringWidth(), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(dp(48), MeasureSpec.EXACTLY)
+                MeasureSpec.makeMeasureSpec(dp(TOP_TABS_HEIGHT), MeasureSpec.EXACTLY)
             );
         }
 
@@ -1719,7 +2067,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             static { setup(new Factory()); }
 
             @Override
-            public HorizontalTabView createView(Context context, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
+            public HorizontalTabView createView(Context context, RecyclerListView listView, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
                 return new HorizontalTabView(context, currentAccount, resourcesProvider);
             }
 
@@ -1732,7 +2080,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                     if (item.id == -2) {
                         cell.setAdd();
                     } else {
-                        cell.setAll(item.accent, item.checked);
+                        cell.setAll((item.flags & 1) != 0, item.accent, item.checked);
                     }
                 } else if (item.object instanceof TLRPC.TL_forumTopic) {
                     if (!item.withUsername) {
@@ -1744,12 +2092,13 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                 cell.setReorder(listView != null && listView.isReorderAllowed() && cell.pinned);
             }
 
-            public static UItem asAll(boolean monoforum) {
+            public static UItem asAll(boolean botforum, boolean monoforum) {
                 UItem item = UItem.ofFactory(Factory.class);
                 item.id = 0;
                 item.longValue = 0;
                 item.object = null;
                 item.accent = monoforum;
+                item.flags = botforum ? 1 : 0;
                 return item;
             }
 
@@ -1782,11 +2131,22 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         }
     }
 
+    private boolean allTopicsHidden;
+
+    public void setAllTopicsHidden(boolean allTopicsHidden) {
+        if (this.allTopicsHidden != allTopicsHidden) {
+            this.allTopicsHidden = allTopicsHidden;
+            checkTopicsVisibility(true);
+        }
+    }
+
+
     private final HashSet<Integer> excludeTopics = new HashSet<>();
     private void deleteTopics(HashSet<Integer> selectedTopics, Runnable runnable) {
         AlertDialog.Builder builder = new AlertDialog.Builder(getContext());
         builder.setTitle(LocaleController.getPluralString("DeleteTopics", selectedTopics.size()));
         ArrayList<Integer> topicsToRemove = new ArrayList<>(selectedTopics);
+        final long currentTopic = currentTopicId;
         if (selectedTopics.size() == 1) {
             TLRPC.TL_forumTopic topic = MessagesController.getInstance(currentAccount).getTopicsController().findTopic(-dialogId, topicsToRemove.get(0));
             builder.setMessage(formatString(R.string.DeleteSelectedTopic, topic.title));
@@ -1794,11 +2154,23 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             builder.setMessage(getString(R.string.DeleteSelectedTopics));
         }
         builder.setPositiveButton(LocaleController.getString(R.string.Delete), (dialog, which) -> {
+            for (int topicId : topicsToRemove) {
+                if (currentTopic == topicId) {
+                    selectTopic(0, false);
+                }
+            }
+
             excludeTopics.addAll(selectedTopics);
             updateTabs();
             BulletinFactory.of(fragment).createUndoBulletin(LocaleController.getPluralString("TopicsDeleted", selectedTopics.size()), () -> {
                 excludeTopics.removeAll(selectedTopics);
                 updateTabs();
+                for (int topicId : topicsToRemove) {
+                    if (currentTopic == topicId) {
+                        selectTopic(topicId, false);
+                        break;
+                    }
+                }
             }, () -> {
                 MessagesController.getInstance(currentAccount).getTopicsController().deleteTopics(-dialogId, topicsToRemove);
                 runnable.run();
@@ -1812,11 +2184,101 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         alertDialog.show();
         TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
-            button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+            ThemeBind.textColor(button, Theme.key_text_RedBold);
         }
     }
 
     private long getTopicId(TLRPC.TL_forumTopic topic) {
         return mono ? DialogObject.getPeerDialogId(topic.from_id) : topic.id;
+    }
+
+    private static class BotNewTopicDrawable extends Drawable {
+        private final Drawable drawable;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rectF = new RectF();
+
+        public BotNewTopicDrawable(Context context) {
+            drawable = context.getResources().getDrawable(R.drawable.menu_topic_add).mutate();
+        }
+
+        public void setColor(int color) {
+            paint.setColor(color);
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            canvas.drawRoundRect(rectF, dp(10), dp(10), paint);
+            drawable.draw(canvas);
+        }
+
+        @Override
+        protected void onBoundsChange(@NonNull Rect bounds) {
+            super.onBoundsChange(bounds);
+            rectF.set(bounds);
+
+            final int x = bounds.centerX() - dp(12);
+            final int y = bounds.centerY() - dp(12);
+
+            drawable.setBounds(x, y, x + dp(24), y + dp(24));
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+            drawable.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(@Nullable ColorFilter colorFilter) {
+
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.UNKNOWN;
+        }
+    }
+
+
+
+
+    public enum Position {
+        TOP, LEFT
+    }
+
+    private static int getTabsSize(Position position) {
+        return dp(position == Position.LEFT ? SIDE_TABS_WIDTH : TOP_TABS_HEIGHT);
+    }
+
+    public float getSideMenuT() {
+        return sidemenuT * animatorTopicsVisibility.getFloatValue();
+    }
+
+    public boolean isSideMenuEnabled() {
+        return sidemenuEnabled && animatorTopicsVisibility.getValue();
+    }
+
+    /** The user keeps the tabs at the side: the side menu shows once the topics are there. */
+    public boolean isSideMenuChosen() {
+        return sidemenuEnabled;
+    }
+
+
+    private float getTabsVisibility(Position position) {
+        final float visibility = animatorTopicsVisibility.getFloatValue() * (1f - animatorTabsHidden.getFloatValue());
+        return (position == Position.LEFT ? sidemenuT : 1f - sidemenuT) * visibility;
+    }
+
+
+    public float getTabsVisibleSpaceWithPadding(Position position, float padding) {
+        final float visibility = getTabsVisibility(position);
+        final int size = getTabsSize(position);
+        return (size + padding) * visibility;
+    }
+
+
+    @Override
+    public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
+        updateSidemenuPosition();
     }
 }
