@@ -46918,6 +46918,8 @@ public class ChatActivity extends BaseFragment implements
         if ((isThreadChat() && !isTopic) || noquote || getMessagesController().isChatNoForwards(currentChat) || selectedObject.messageOwner.noforwards) {
             var messageObject = getMessageUtils().getMessageForRepeat(selectedObject, selectedObjectGroup);
             if (messageObject != null) {
+                // Long-press repeat sends a copy without a forwarding source, but keeps the
+                // original message's reply info by using its reply target for both replyToMsg and replyToTopMsg.
                 MessageObject replyToMsgObject = null;
                 if (noquote && messageObject.replyMessageObject != null) {
                     replyToMsgObject = messageObject.replyMessageObject;
@@ -46928,8 +46930,10 @@ public class ChatActivity extends BaseFragment implements
                 if (messageObject.isAnyKindOfSticker() && !messageObject.isAnimatedEmojiStickers() && !messageObject.isAnimatedEmoji() && !messageObject.isDice()) {
                     Object parent = getMediaDataController().getStickerSetById(MediaDataController.getStickerSetId(messageObject.getDocument()));
                     getSendMessagesHelper().sendSticker(
-                        messageObject.getDocument(), null, dialog_id, getThreadMessage(),
-                        getThreadMessage(), null, replyingQuote, null, true, 0, 0,false, parent, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), null);
+                        messageObject.getDocument(), null, dialog_id,
+                        replyToMsgObject, // replyToMsg: keep the original reply target
+                        replyToMsgObject, // replyToTopMsg: keep the same reply context
+                        null, replyingQuote, null, true, 0, 0,false, parent, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), null);
                     return true;
                 } else {
                     var message = messageObject.messageOwner.message;
@@ -46951,7 +46955,11 @@ public class ChatActivity extends BaseFragment implements
                         } else {
                             entities = null;
                         }
-                        SendMessageParams params = SendMessageParams.of(message, dialog_id, getThreadMessage(), getThreadMessage(), null, false, entities, null, null, true, 0, 0, null, false);
+                        SendMessageParams params = SendMessageParams.of(
+                            message, dialog_id,
+                            replyToMsgObject, // replyToMsg: keep the original reply target
+                            replyToMsgObject, // replyToTopMsg: keep the same reply context
+                            null, false, entities, null, null, true, 0, 0, null, false);
                         params.sendMessageChatArguments = getMessageChatSendParams();
                         params.monoForumPeer = getSendMonoForumPeerId();
                         getSendMessagesHelper().sendMessage(params);
