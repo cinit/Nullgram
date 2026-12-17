@@ -145,6 +145,7 @@ public class FragmentContextViewWavesDrawable {
             } else {
                 paint.setAlpha(255);
             }
+            // Keep the group call strip rectangular instead of drawing rounded corners.
             if (i == 1 && rippleTransition) {
                 path.rewind();
                 float cx = right - dp(18);
@@ -154,10 +155,10 @@ public class FragmentContextViewWavesDrawable {
                 canvas.save();
 
                 canvas.clipPath(path);
-                canvas.drawRoundRect(left, top, right, bottom, dp(18), dp(18), paint);
+                canvas.drawRect(left, top, right, bottom, paint);
                 canvas.restore();
             } else {
-                canvas.drawRoundRect(left, top, right, bottom, dp(18), dp(18), paint);
+                canvas.drawRect(left, top, right, bottom, paint);
             }
         }
     }
