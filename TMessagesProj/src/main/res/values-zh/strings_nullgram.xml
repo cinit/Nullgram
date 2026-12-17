@@ -345,4 +345,10 @@
     <string name="SaveToDownloadCount_other">正在保存 %1$d 个文件至下载目录</string>
     <string name="InvalidPattern">无效的正则表达式</string>
     <string name="Details">详情</string>
+    <!-- Per-call volume controls and the scope of changes to other participants. -->
+    <string name="VoipLocalVolume">仅在本机调音</string>
+    <string name="VoipLocalVolumeHint">调音和静音仅在本机生效</string>
+    <string name="VoipAdminVolumeHint">调音和静音可能影响其他成员</string>
+    <string name="VoipSyncedVolumeHint">调音和静音将上报 Telegram</string>
+    <string name="VoipResetVolume">恢复跟随</string>
 </resources>

@@ -345,4 +345,10 @@
     <string name="SaveToDownloadCount_other">正在儲存 %1$d 個檔案至下載目錄</string>
     <string name="InvalidPattern">無效的匹配模式</string>
     <string name="Details">詳細資料</string>
+    <!-- Per-call volume controls and the scope of changes to other participants. -->
+    <string name="VoipLocalVolume">僅在本機調音</string>
+    <string name="VoipLocalVolumeHint">調音和靜音僅在本機生效</string>
+    <string name="VoipAdminVolumeHint">調音和靜音可能影響其他成員</string>
+    <string name="VoipSyncedVolumeHint">調音和靜音將回報 Telegram</string>
+    <string name="VoipResetVolume">恢復跟隨</string>
 </resources>

@@ -94,6 +94,9 @@ configurations.matching {
 }
 
 dependencies {
+    // Both the group-call volume and broadcast controller tests use JUnit 4.
+    testImplementation("junit:junit:4.13.2")
+
     components.withModule("androidx.core:core") {
         if (id.version == libs.versions.coreKtx.get()) {
             for (variant in listOf("releaseVariantReleaseApiPublication", "releaseVariantReleaseRuntimePublication")) {
