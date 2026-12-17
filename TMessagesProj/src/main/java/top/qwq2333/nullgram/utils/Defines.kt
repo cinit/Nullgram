@@ -66,6 +66,8 @@ object Defines {
     @BooleanConfig const val keepCopyFormatting = "keepCopyFormatting"
     @BooleanConfig const val dateOfForwardedMsg = "dateOfForwardedMsg"
     @BooleanConfig const val enchantAudio = "enchantAudio"
+    // Only the group call slider scale is shared across accounts and calls.
+    @BooleanConfig const val groupCallVolumeInDb = "groupCallVolumeInDb"
     @BooleanConfig const val avatarAsDrawerBackground = "avatarAsDrawerBackground"
     @BooleanConfig const val avatarBackgroundBlur = "avatarBackgroundBlur"
     @BooleanConfig const val avatarBackgroundDarken = "avatarBackgroundDarken"

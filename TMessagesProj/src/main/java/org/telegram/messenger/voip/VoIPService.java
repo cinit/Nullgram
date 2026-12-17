@@ -172,6 +172,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import top.qwq2333.gen.Config;
+
 @SuppressLint("NewApi")
 public class VoIPService extends Service implements SensorEventListener, AudioManager.OnAudioFocusChangeListener, NotificationCenter.NotificationCenterDelegate, VoIPServiceState {
 
@@ -278,8 +280,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 
 	public TL_phone.PhoneCall privateCall;
 	public ChatObject.Call groupCall;
-	// Scope local settings to this service, so rejoining starts with a clean mix.
-	private GroupCallVolume groupCallVolume = new GroupCallVolume(true);
+	// Only the scale survives a new call. Each join starts with a clean local mix.
+	private GroupCallVolume groupCallVolume = new GroupCallVolume(true, Config.groupCallVolumeInDb);
 
     public TL_phone.PhoneCall getPrivateCall() {
         return privateCall;
@@ -2264,7 +2266,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			return;
 		}
 		// Invalidate old participant menus and restore gains before switching identity.
-		groupCallVolume = new GroupCallVolume(groupCallVolume.localOnly);
+		groupCallVolume = new GroupCallVolume(groupCallVolume.localOnly, Config.groupCallVolumeInDb);
 		setParticipantsVolume();
 		groupCallPeer = peer;
 		groupCall.setSelfPeer(groupCallPeer);
@@ -3243,7 +3245,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			for (int a = 0, N = participants.size(); a < N; a++) {
 				RequestedParticipant p = participants.get(a);
 				// A newly discovered stream must use the same mix as the participant slider.
-				tgVoip[CAPTURE_DEVICE_CAMERA].setVolume(p.audioSsrc, getPlaybackVolume(p.participant) / 10000.0);
+				tgVoip[CAPTURE_DEVICE_CAMERA].setVolume(p.audioSsrc, getPlaybackGain(p.participant));
 			}
 		}
 	}
@@ -3620,7 +3622,19 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (getGroupCallVolume() == null) {
 			return;
 		}
-		groupCallVolume = new GroupCallVolume(!groupCallVolume.localOnly);
+		// Recompute the dB range while preserving the unit preference.
+		groupCallVolume = new GroupCallVolume(!groupCallVolume.localOnly, Config.groupCallVolumeInDb);
+		setParticipantsVolume();
+		notifyVolumeChanged();
+	}
+
+	public void toggleGroupCallVolumeScale() {
+		if (getGroupCallVolume() == null) {
+			return;
+		}
+		// Reapply the capped mix and discard any preview from the previous scale.
+		Config.toggleGroupCallVolumeInDb();
+		groupCallVolume = groupCallVolume.withDecibels(Config.groupCallVolumeInDb);
 		setParticipantsVolume();
 		notifyVolumeChanged();
 	}
@@ -3634,19 +3648,21 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		return service.groupCall.participants.get(peerId) == participant && service.groupCallVolume.isMuted(peerId);
 	}
 
-	public int getPlaybackVolume(TLRPC.GroupCallParticipant participant) {
+	// Keep native playback in linear gain, including values above the Telegram limit.
+	public double getPlaybackGain(TLRPC.GroupCallParticipant participant) {
 		if (participant.muted_by_you) {
 			return 0;
 		}
 		int serverVolume = ChatObject.getParticipantVolume(participant);
-		return getGroupCallVolume() == null ? serverVolume : groupCallVolume.get(MessageObject.getPeerId(participant.peer), serverVolume);
+		return getGroupCallVolume() == null ? GroupCallVolumeScale.fromServerVolume(serverVolume) :
+				groupCallVolume.getGain(MessageObject.getPeerId(participant.peer), serverVolume);
 	}
 
 	// Avoid updating unrelated streams when Telegram pushes a participant delta.
 	public void reapplyLocalVolume(TLRPC.GroupCallParticipant participant) {
 		if (getGroupCallVolume() != null && groupCallVolume.hasOverride(MessageObject.getPeerId(participant.peer))
 				&& participant.source != 0 && (!participant.muted || participant.can_self_unmute)) {
-			setParticipantVolume(participant, getPlaybackVolume(participant));
+			setParticipantGain(participant, getPlaybackGain(participant));
 		}
 	}
 
@@ -3659,13 +3675,14 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		return participant == null || participant.self || participant.muted_by_you || participant.muted && !participant.can_self_unmute ? null : participant;
 	}
 
-	public void setLocalVolume(GroupCallVolume session, long peerId, int volume) {
+	// Store the same amplitude that was previewed, without a protocol round trip.
+	public void setLocalGain(GroupCallVolume session, long peerId, double gain) {
 		TLRPC.GroupCallParticipant participant = localVolumeTarget(session, peerId);
 		if (participant == null) {
 			return;
 		}
-		session.set(peerId, volume);
-		setParticipantVolume(participant, getPlaybackVolume(participant));
+		session.setGain(peerId, gain);
+		setParticipantGain(participant, getPlaybackGain(participant));
 		notifyVolumeChanged();
 	}
 
@@ -3679,7 +3696,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		} else {
 			session.unmute(peerId);
 		}
-		setParticipantVolume(participant, getPlaybackVolume(participant));
+		setParticipantGain(participant, getPlaybackGain(participant));
 		notifyVolumeChanged();
 	}
 
@@ -3696,22 +3713,23 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					continue;
 				}
 				// Reapply the session mix after an engine or participant list rebuild.
-				setParticipantVolume(participant, getPlaybackVolume(participant));
+				setParticipantGain(participant, getPlaybackGain(participant));
 			}
 		}
 	}
 
-	public void setParticipantVolume(TLRPC.GroupCallParticipant participant, int volume) {
+	// Apply the same linear gain to the participant's microphone and presentation.
+	public void setParticipantGain(TLRPC.GroupCallParticipant participant, double gain) {
 		if (tgVoip[CAPTURE_DEVICE_CAMERA] == null) {
 			// an engine-free RTMP stream: its one participant is the stream's player
 			if (rtmpStreamPlayer != null) {
-				rtmpStreamPlayer.setVolume(volume / 10000f);
+				rtmpStreamPlayer.setVolume((float) gain);
 			}
 			return;
 		}
-		tgVoip[CAPTURE_DEVICE_CAMERA].setVolume(participant.source, volume / 10000.0);
+		tgVoip[CAPTURE_DEVICE_CAMERA].setVolume(participant.source, gain);
 		if (participant.presentation != null && participant.presentation.audio_source != 0) {
-			tgVoip[CAPTURE_DEVICE_CAMERA].setVolume(participant.presentation.audio_source, volume / 10000.0);
+			tgVoip[CAPTURE_DEVICE_CAMERA].setVolume(participant.presentation.audio_source, gain);
 		}
 	}
 
