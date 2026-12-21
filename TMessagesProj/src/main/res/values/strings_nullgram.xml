@@ -376,4 +376,8 @@
     <!-- The global scale applies to the slider and the speaking status. -->
     <string name="VoipVolumeInDb">Use decibels</string>
     <string name="VoipSpeakingWithGain">Speaking at %1$s</string>
+    <!-- Spoiler feedback in the external share editor and recipient picker. -->
+    <string name="ShareSpoilerAdded">This item will be hidden behind a spoiler.</string>
+    <string name="ShareSpoilerRemoved">Spoiler removed.</string>
+    <string name="ShareSpoilerSecretChat">Remove media spoilers before sharing to a secret chat.</string>
 </resources>

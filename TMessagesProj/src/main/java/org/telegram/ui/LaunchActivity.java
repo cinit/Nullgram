@@ -7298,6 +7298,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             info.ttl = entry.ttl;
             info.videoEditedInfo = entry.editedInfo;
             info.canDeleteAfter = entry.canDeleteAfter;
+            // Forward each spoiler choice from the external share editor to the media sender.
+            info.hasMediaSpoilers = entry.hasSpoiler;
             info.highQuality = entry.isHighQuality();
             infos.add(info);
         }

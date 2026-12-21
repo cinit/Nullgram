@@ -354,4 +354,8 @@
     <!-- The global scale applies to the slider and the speaking status. -->
     <string name="VoipVolumeInDb">使用分贝调音</string>
     <string name="VoipSpeakingWithGain">正在发言 · %1$s</string>
+    <!-- Spoiler feedback in the external share editor and recipient picker. -->
+    <string name="ShareSpoilerAdded">发送时将为这项媒体添加剧透遮罩。</string>
+    <string name="ShareSpoilerRemoved">已移除剧透遮罩。</string>
+    <string name="ShareSpoilerSecretChat">分享至秘密聊天前，请先移除媒体的剧透遮罩。</string>
 </resources>

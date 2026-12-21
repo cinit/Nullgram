@@ -7525,6 +7525,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (onlySelect && getMessagesController().isForum(did)) {
             return false;
         }
+        // A secret chat added after editing would receive the media without its spoiler.
+        if (DialogObject.isEncryptedDialog(did) && !selectedDialogs.contains(did) && hasSharedMediaSpoilers()) {
+            BulletinFactory.of(this).createErrorBulletin(getString(R.string.ShareSpoilerSecretChat)).show();
+            return false;
+        }
         if (selectedDialogs.contains(did)) {
             selectedDialogs.remove(did);
             if (cell instanceof DialogCell) {
@@ -12101,6 +12106,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return sharedMediaEntries != null && !sharedMediaEntries.isEmpty();
     }
 
+    // A single spoiler prevents sending the whole selection in a format that would drop it.
+    private boolean hasSharedMediaSpoilers() {
+        if (sharedMediaEntries == null) return false;
+        for (MediaController.PhotoEntry entry : sharedMediaEntries) {
+            if (entry.hasSpoiler) return true;
+        }
+        return false;
+    }
+
     public ArrayList<MediaController.PhotoEntry> getSharedMediaEntries() {
         return sharedMediaEntries;
     }
@@ -12222,6 +12236,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             @Override
             public boolean canSendAsFile() {
                 return canSendDocumentsToSelectedDialogs();
+            }
+
+            // Every selected recipient must support the media spoiler flag.
+            @Override
+            public boolean canToggleMediaSpoiler() {
+                for (long did : selectedDialogs) {
+                    if (DialogObject.isEncryptedDialog(did)) return false;
+                }
+                return !selectedDialogs.isEmpty();
             }
 
             @Override
@@ -12687,7 +12710,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 canSchedule = false;
             }
         }
-        boolean canSendDocs = hasSharedMediaEntries() && canSendDocumentsToSelectedDialogs();
+        // The multi-recipient menu must respect spoilers applied in the full-screen editor.
+        boolean canSendDocs = hasSharedMediaEntries() && !hasSharedMediaSpoilers() && canSendDocumentsToSelectedDialogs();
         if (canSendDocs) {
             for (MediaController.PhotoEntry entry : sharedMediaEntries) {
                 if (entry.hasVideoEditsLostAsDocument()) {

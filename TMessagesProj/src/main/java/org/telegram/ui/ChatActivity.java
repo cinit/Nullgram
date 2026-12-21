@@ -21307,6 +21307,12 @@ public class ChatActivity extends BaseFragment implements
                 PhotoViewer.getInstance().closePhoto(false, false);
             }
             PhotoViewer.getInstance().openPhotoForSelect(cameraPhoto, 0, 0, false, new PhotoViewer.EmptyPhotoViewerProvider() {
+                // Direct video shares bypass the recipient picker.
+                @Override
+                public boolean canToggleMediaSpoiler() {
+                    return !isSecretChat();
+                }
+
                 @Override
                 public ImageReceiver.BitmapHolder getThumbForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index) {
                     return new ImageReceiver.BitmapHolder(thumb, null, 0);
@@ -21387,6 +21393,12 @@ public class ChatActivity extends BaseFragment implements
             Arrays.fill(checked, true);
             PhotoViewer.getInstance().setParentActivity(this, themeDelegate);
             PhotoViewer.getInstance().openPhotoForSelect(new ArrayList<>(entries), entries.size() - 1, 0, false, new PhotoViewer.EmptyPhotoViewerProvider() {
+                // Direct photo shares use this editor instead of the recipient picker.
+                @Override
+                public boolean canToggleMediaSpoiler() {
+                    return !isSecretChat();
+                }
+
                 @Override
                 public ImageReceiver.BitmapHolder getThumbForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index) {
                     return null;
@@ -21447,6 +21459,8 @@ public class ChatActivity extends BaseFragment implements
                 info.ttl = entry.ttl;
                 info.videoEditedInfo = entry.editedInfo;
                 info.canDeleteAfter = entry.canDeleteAfter;
+                // Copy the spoiler flag before resetting the direct share entry.
+                info.hasMediaSpoilers = entry.hasSpoiler;
                 info.highQuality = entry.isHighQuality();
                 photos.add(info);
                 entry.reset();

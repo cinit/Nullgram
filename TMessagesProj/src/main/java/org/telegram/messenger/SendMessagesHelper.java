@@ -11600,6 +11600,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                     accountInstance.getSendMessagesHelper().sendMessage(sendMessageParams);
                                 }
                             });
+                        } else if (info.hasMediaSpoilers) {
+                            // A video sent through the document fallback would lose its spoiler.
+                            handleError(ERROR_TYPE_UNSUPPORTED, accountInstance);
                         } else {
                             if (sendAsDocuments == null) {
                                 sendAsDocuments = new ArrayList<>();
@@ -11688,7 +11691,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             }
                         }
 
-                        if (isDocument) {
+                        // Some image formats and aspect ratios automatically fall back to files.
+                        if (isDocument && info.hasMediaSpoilers) {
+                            handleError(ERROR_TYPE_UNSUPPORTED, accountInstance);
+                        } else if (isDocument) {
                             if (sendAsDocuments == null) {
                                 sendAsDocuments = new ArrayList<>();
                                 sendAsDocumentsOriginal = new ArrayList<>();
@@ -11813,6 +11819,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                         accountInstance.getSendMessagesHelper().sendMessage(sendMessageParams);
                                     }
                                 });
+                            } else if (info.hasMediaSpoilers) {
+                                // A failed photo conversion must never expose the original as an unmasked file.
+                                handleError(ERROR_TYPE_UNSUPPORTED, accountInstance);
                             } else {
                                 if (sendAsDocuments == null) {
                                     sendAsDocuments = new ArrayList<>();
@@ -12421,6 +12430,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         accountInstance.getSendMessagesHelper().sendMessage(sendMessageParams);
                     }
                 });
+            } else if (hasMediaSpoilers) {
+                // Direct video shares also need to reject the unmasked file fallback.
+                handleError(ERROR_TYPE_UNSUPPORTED, accountInstance);
             } else {
                 prepareSendingDocumentInternal(accountInstance, videoPath, videoPath, null, null, dialogId, replyToMsg, replyToTopMsg, storyItem, quote, entities, editingMessageObject, null, false, caption, notify, scheduleDate, scheduleRepeatPeriod, null, forceDocument, sendMessageChatArguments, 0, invertMedia, stars, monoForumPeerId, suggestionParams, null, -1);
             }

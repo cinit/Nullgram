@@ -951,7 +951,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private ArrayList<HintView2> muteHints;
     private ArrayList<HintView2> livePhotoHints;
     private VideoCompressButton compressItem;
-    private HintView2 compressPhotoHint;
+    // The external share editor keeps the spoiler choice on each media entry.
+    private ImageView spoilerItem;
+    private HintView2 mediaOptionHint;
     private GroupedPhotosListView groupedPhotosListView;
     private Tooltip tooltip;
     private UndoView hintView;
@@ -3062,6 +3064,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         default boolean canSchedule() { return false; }
         default boolean canSetTimer() { return false; }
         default boolean canSendAsFile() { return true; }
+        // Only providers that forward the spoiler flag to the sender can offer this control.
+        default boolean canToggleMediaSpoiler() { return false; }
 
         default boolean forceAllInGroup() {
             return false;
@@ -7546,7 +7550,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 }
             }
 
-            final boolean showSendAsFile = !canEdit && !captionEdit.hasTimer() && (placeProvider == null || placeProvider.canSendAsFile()) && !hasVideoEditsLostAsDocument();
+            // Sending as a file would discard media spoilers and video edits.
+            final boolean showSendAsFile = !canEdit && !captionEdit.hasTimer() && (placeProvider == null || placeProvider.canSendAsFile()) && !hasMediaEditsLostAsDocument();
             final boolean showSchedule = !canEdit && canScheduleMessage && !hasTtl;
             final boolean showWithoutSound = !(canEdit && canReplace) && !userIsSelf;
             final boolean multipleSelected = placeProvider != null && placeProvider.getSelectedCount() > 1;
@@ -7828,6 +7833,23 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             }
             showQualityView(true);
             requestVideoPreview(1);
+        });
+
+        // Keep the full-size image visible for editing and mark the spoiler on the current item only.
+        spoilerItem = new ImageView(parentActivity);
+        spoilerItem.setScaleType(ImageView.ScaleType.CENTER);
+        spoilerItem.setBackground(Theme.createSelectorDrawable(Theme.ACTION_BAR_WHITE_SELECTOR_COLOR));
+        spoilerItem.setVisibility(View.GONE);
+        itemsLayout.addView(spoilerItem, LayoutHelper.createLinear(48, 48));
+        spoilerItem.setOnClickListener(v -> {
+            if (isCaptionOpen() || currentIndex < 0 || currentIndex >= imagesArrLocals.size()) {
+                return;
+            }
+            if (imagesArrLocals.get(currentIndex) instanceof MediaController.PhotoEntry entry) {
+                entry.hasSpoiler = !entry.hasSpoiler;
+                updateSpoilerItem(entry);
+                showMediaOptionHint(spoilerItem, getString(entry.hasSpoiler ? R.string.ShareSpoilerAdded : R.string.ShareSpoilerRemoved));
+            }
         });
 
         tuneItem = new ImageView(parentActivity);
@@ -9837,8 +9859,16 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         return result;
     }
 
-    // Sending as a document drops VideoEditedInfo, so "Send as file" must not be offered if any video that would be sent is edited
-    private boolean hasVideoEditsLostAsDocument() {
+    // Match the attachment picker's spoiler icons and use the editor accent for the active state.
+    private void updateSpoilerItem(MediaController.PhotoEntry entry) {
+        spoilerItem.setSelected(entry.hasSpoiler);
+        spoilerItem.setImageResource(entry.hasSpoiler ? R.drawable.msg_spoiler_off : R.drawable.msg_spoiler);
+        spoilerItem.setColorFilter(entry.hasSpoiler ? getThemedColor(Theme.key_chat_editMediaButton) : Color.WHITE, PorterDuff.Mode.SRC_IN);
+        spoilerItem.setContentDescription(getString(entry.hasSpoiler ? R.string.DisablePhotoSpoiler : R.string.EnablePhotoSpoiler));
+    }
+
+    // Documents omit both VideoEditedInfo and media spoilers.
+    private boolean hasMediaEditsLostAsDocument() {
         final Object current = currentIndex >= 0 && currentIndex < imagesArrLocals.size() ? imagesArrLocals.get(currentIndex) : null;
         if (isCurrentVideo && hasCurrentVideoEdits(current)) {
             return true;
@@ -9847,6 +9877,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         final HashMap<Object, Object> selectedPhotos = placeProvider != null ? placeProvider.getSelectedPhotos() : null;
         final Collection<Object> toSend = selectedPhotos != null ? selectedPhotos.values() : imagesArrLocals;
         for (Object object : toSend) {
+            // A file send applies to the entire selection, including items outside the current page.
+            if (object instanceof MediaController.PhotoEntry entry && entry.hasSpoiler) {
+                return true;
+            }
             // the current item's saved state may be stale, its live state was checked above
             if (object != current && object instanceof MediaController.MediaEditState && ((MediaController.MediaEditState) object).hasVideoEditsLostAsDocument()) {
                 return true;
@@ -14198,6 +14232,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
         paintItem.setVisibility(View.GONE);
         paintItem.setTag(null);
+        // The same viewer is reused for unrelated media pickers.
+        spoilerItem.setVisibility(View.GONE);
         cropItem.setVisibility(View.GONE);
         tuneItem.setVisibility(View.GONE);
         tuneItem.setTag(null);
@@ -14670,6 +14706,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         final boolean forward = index >= switchingToIndex;
         int wasIndex = switchingToIndex;
         switchingToIndex = index;
+        // A quality or spoiler hint belongs only to the item that triggered it.
+        if (mediaOptionHint != null && (init || wasIndex != index)) {
+            mediaOptionHint.hide();
+            mediaOptionHint = null;
+        }
 
         boolean isVideo = false;
         boolean isLivePhoto = false;
@@ -15026,6 +15067,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 return;
             }
             Object object = imagesArrLocals.get(index);
+            // Refresh the action when swiping between items or reopening the share preview.
+            if (object instanceof MediaController.PhotoEntry entry && placeProvider != null && placeProvider.canToggleMediaSpoiler()) {
+                spoilerItem.setVisibility(View.VISIBLE);
+                updateSpoilerItem(entry);
+            } else {
+                spoilerItem.setVisibility(View.GONE);
+            }
             int ttl = 0;
             boolean isFiltered = false;
             boolean isPainted = false;
@@ -24118,22 +24166,26 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private boolean textureViewSkipRender;
 
     private void showPhotoQualityHint(boolean highQuality) {
-        if (compressPhotoHint != null) {
-            compressPhotoHint.hide();
-            compressPhotoHint = null;
-        }
-        if (activityContext == null) return;
-        compressPhotoHint = new HintView2(activityContext, HintView2.DIRECTION_BOTTOM);
         final SpannableStringBuilder sb = new SpannableStringBuilder("x ").append(getString(highQuality ? R.string.PhotoWillBeSentInHD : R.string.PhotoWillBeSentInSD));
         sb.setSpan(new ColoredImageSpan(highQuality ? R.drawable.menu_quality_hd_filled : R.drawable.menu_quality_sd_filled), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        compressPhotoHint.setText(sb);
-        containerView.addView(compressPhotoHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 100, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, 0, 0, 0, 48));
-        compressPhotoHint.setTranslationY(pickerView.getTranslationY());
-        compressPhotoHint.setJointPx(0, itemsLayout.getX() + compressItem.getX() + compressItem.getWidth() / 2.f);
-        final View thisHint = compressPhotoHint;
-        compressPhotoHint.setOnHiddenListener(() -> AndroidUtilities.removeFromParent(thisHint));
-        compressPhotoHint.setDuration(3500);
-        compressPhotoHint.show();
+        showMediaOptionHint(compressItem, sb);
+    }
+
+    // Share one hint between adjacent controls so rapid changes never stack two messages.
+    private void showMediaOptionHint(View anchor, CharSequence text) {
+        if (mediaOptionHint != null) {
+            mediaOptionHint.hide();
+        }
+        if (activityContext == null) return;
+        final HintView2 hint = new HintView2(activityContext, HintView2.DIRECTION_BOTTOM);
+        mediaOptionHint = hint;
+        hint.setText(text);
+        containerView.addView(hint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 100, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, 0, 0, 0, 48));
+        hint.setTranslationY(pickerView.getTranslationY());
+        hint.setJointPx(0, itemsLayout.getX() + anchor.getX() + anchor.getWidth() / 2.f);
+        hint.setOnHiddenListener(() -> AndroidUtilities.removeFromParent(hint));
+        hint.setDuration(3500);
+        hint.show();
     }
 
     private class PhotoViewerWindowView extends FrameLayout {

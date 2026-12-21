@@ -501,6 +501,8 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
             return;
         }
         v.setVisibility(VISIBLE);
+        // Reflect the spoiler choice when the editor returns to the recipient picker.
+        v.setHasBlur(entry.hasSpoiler);
         v.setOrientation(0, true);
         if (entry.thumbPath != null) {
             v.setImage(entry.thumbPath, null, null);
@@ -636,6 +638,8 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
             images = new BackupImageView[3];
             for (int i = images.length - 1; i >= 0; i--) {
                 images[i] = new BackupImageView(context);
+                // BackupImageView needs its blur receiver before it is attached.
+                images[i].setBlurAllowed(true);
                 images[i].setRoundRadius(dp(6));
                 images[i].setVisibility(GONE);
                 imagesContainer.addView(images[i], LayoutHelper.createFrame(32 - 4 * i, 32 - 4 * i, Gravity.LEFT | Gravity.CENTER_VERTICAL, 12 * i, 0, 0, 0));
