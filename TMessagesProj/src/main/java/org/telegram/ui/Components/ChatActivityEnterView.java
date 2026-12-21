@@ -11866,31 +11866,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (!hasOnlyEmoji) {
             text = AndroidUtilities.getTrimmedString(text);
         }
-        if (BuildVars.DEBUG_PRIVATE_VERSION && text.length() != 0 && (parentFragment == null || parentFragment.getCurrentEncryptedChat() == null)) {
-            final ArrayList<TL_iv.PageBlock> blocks = new ArrayList<>();
-            MarkdownParser.parse(text.toString(), blocks);
-            if (MarkdownParser.isMarkdown(blocks)) {
-                if (delegate != null && parentFragment != null && (scheduleDate != 0) == parentFragment.isInScheduleMode()) {
-                    delegate.prepareMessageSending();
-                }
-                MessageObject replyToTopMsg = getThreadMessage();
-                if (replyToTopMsg == null && replyingTopMessage != null) {
-                    replyToTopMsg = replyingTopMessage;
-                }
-                SendMessagesHelper.prepareSendingArticle(accountInstance, blocks, false, dialog_id, replyingMessageObject, replyToTopMsg, notify, scheduleDate, scheduleRepeatPeriod, parentFragment != null ? parentFragment.getMessageChatSendParams() : null, effectId, getSendMonoForumPeerId(), payStars);
-                sendButton.setEffect(effectId = 0);
-                if (parentFragment != null) {
-                    parentFragment.editingMessageObject = null;
-                    parentFragment.foundWebPage = null;
-                    if (parentFragment.messagePreviewParams != null) {
-                        parentFragment.messagePreviewParams.updateLink(currentAccount, null, "", null, null, null);
-                    }
-                    setWebPage(null, true);
-                    parentFragment.fallbackFieldPanel();
-                }
-                return true;
-            }
-        }
+        // Skip automatic article conversion in the chat input because Markdown turns single newlines into spaces.
         boolean supportsNewEntities = supportsSendingNewEntities();
         int maxLength = accountInstance.getMessagesController().getMaxMessageLength();
         if (text.length() != 0) {
