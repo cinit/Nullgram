@@ -10846,16 +10846,18 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 File smallFile = FileLoader.getInstance(accountInstance.getCurrentAccount()).getPathToAttach(smallSize, true);
                 smallExists = smallFile.exists();
             }
-            TLRPC.PhotoSize bigSize = FileLoader.getClosestPhotoSizeWithSize(photo.sizes, AndroidUtilities.getPhotoSize(highQuality));
+            // Rebuild a missing cached photo at the same quality as the original send.
+            int photoSize = AndroidUtilities.getPhotoSize(highQuality);
+            TLRPC.PhotoSize bigSize = FileLoader.getClosestPhotoSizeWithSize(photo.sizes, photoSize);
             File bigFile = FileLoader.getInstance(accountInstance.getCurrentAccount()).getPathToAttach(bigSize, false);
             boolean bigExists = bigFile.exists();
             if (!smallExists || !bigExists) {
-                Bitmap bitmap = ImageLoader.loadBitmap(path, uri, AndroidUtilities.getPhotoSize(), AndroidUtilities.getPhotoSize(), true);
+                Bitmap bitmap = ImageLoader.loadBitmap(path, uri, photoSize, photoSize, true);
                 if (bitmap == null) {
                     bitmap = ImageLoader.loadBitmap(path, uri, 800, 800, true);
                 }
                 if (!bigExists) {
-                    TLRPC.PhotoSize size = ImageLoader.scaleAndSaveImage(bigSize, bitmap, Bitmap.CompressFormat.JPEG, true, AndroidUtilities.getPhotoSize(), AndroidUtilities.getPhotoSize(), 80, false, 101, 101,false);
+                    TLRPC.PhotoSize size = ImageLoader.scaleAndSaveImage(bigSize, bitmap, Bitmap.CompressFormat.JPEG, true, photoSize, photoSize, highQuality ? 99 : 80, false, 101, 101, false);
                     if (size != bigSize) {
                         photo.sizes.add(0, size);
                     }
@@ -11257,7 +11259,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             String md5 = Utilities.MD5(info.searchImage.imageUrl) + "." + ImageLoader.getHttpUrlExtension(info.searchImage.imageUrl, "jpg");
                             File cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), md5);
                             if (cacheFile.exists() && cacheFile.length() != 0) {
-                                photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(null, cacheFile.toString(), null, isEncrypted);
+                                // Cached search results use the same quality flag as local photos.
+                                photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(null, cacheFile.toString(), null, info.highQuality);
                                 if (photo != null) {
                                     needDownloadHttp = false;
                                 }
@@ -11266,7 +11269,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                 md5 = Utilities.MD5(info.searchImage.thumbUrl) + "." + ImageLoader.getHttpUrlExtension(info.searchImage.thumbUrl, "jpg");
                                 cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), md5);
                                 if (cacheFile.exists()) {
-                                    photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(null, cacheFile.toString(), null, isEncrypted);
+                                    // Keep the same quality if only the thumbnail is cached.
+                                    photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(null, cacheFile.toString(), null, info.highQuality);
                                 }
                                 if (photo == null) {
                                     photo = new TLRPC.TL_photo();
@@ -11734,10 +11738,11 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                             parentObject = (String) sentData[1];
                                         }
                                     }
-                                    ensureMediaThumbExists(accountInstance, isEncrypted, photo, info.path, info.uri, 0);
+                                    // Use the selected quality for single photos just as the album workers do.
+                                    ensureMediaThumbExists(accountInstance, isEncrypted, photo, info.path, info.uri, 0, info.highQuality);
                                 }
                                 if (photo == null) {
-                                    photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(null, info.path, info.uri, isEncrypted);
+                                    photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(null, info.path, info.uri, info.highQuality);
                                     if (isEncrypted && info.canDeleteAfter) {
                                         new File(info.path).delete();
                                     }

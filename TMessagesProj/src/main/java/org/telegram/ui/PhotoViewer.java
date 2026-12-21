@@ -7793,7 +7793,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         compressItem.setContentDescription(getString("AccDescrVideoQuality", R.string.AccDescrVideoQuality));
         itemsLayout.addView(compressItem, LayoutHelper.createLinear(48, 48));
         compressItem.setOnClickListener(v -> {
-            if (isCaptionOpen() || muteVideo) {
+            // A muted video on the preceding page must not block the photo quality toggle.
+            if (isCaptionOpen()) {
                 return;
             }
             if (currentIndex >= 0 && currentIndex < imagesArrLocals.size()) {
@@ -7811,6 +7812,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         return;
                     }
                 }
+            }
+            if (muteVideo) {
+                return;
             }
             if (compressItem.getTag() == null) {
                 if (videoConvertSupported) {

@@ -99,7 +99,11 @@ public class VideoCompressButton extends View {
     }
 
     public void setPhotoState(boolean highQuality) {
+        // Restore the photo control after viewing a muted or non-compressible video.
         this.disabled = false;
+        setEnabled(true);
+        setClickable(true);
+        setAlpha(1f);
         textDrawable.setText(highQuality ? "HD" : "SD");
         sizeTextDrawable.setText("", false);
     }
