@@ -4924,6 +4924,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 commentView.onDestroy();
             }
             commentView = new ChatActivityEnterView(getParentActivity(), contentView, null, false) {
+                // Keyboard Send must open the same preview before the input clears its caption.
+                @Override
+                public boolean sendMessage() {
+                    if (shouldConfirmSharedMedia()) {
+                        openSharedMediaEditor(true);
+                        return true;
+                    }
+                    return super.sendMessage();
+                }
+
                 @Override
                 public boolean dispatchTouchEvent(MotionEvent ev) {
                     if (ev.getAction() == MotionEvent.ACTION_DOWN) {
@@ -5156,9 +5166,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 @Override
                 public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(info);
-                    info.setText(LocaleController.formatPluralString("AccDescrShareInChats", selectedDialogs.size()));
+                    // Announce the next step when the button opens a preview.
+                    info.setText(isNextButton ? getString(R.string.Next) : LocaleController.formatPluralString("AccDescrShareInChats", selectedDialogs.size()));
                     info.setClassName(Button.class.getName());
-                    info.setLongClickable(true);
+                    info.setLongClickable(!isNextButton);
                     info.setClickable(true);
                 }
             };
@@ -5171,6 +5182,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
                 forceDocument = false;
+                // Reuse the full-screen editor so the user can confirm the existing edits before sending.
+                if (shouldConfirmSharedMedia()) {
+                    openSharedMediaEditor(true);
+                    return;
+                }
                 ArrayList<MessagesStorage.TopicKey> topicKeys = new ArrayList<>();
                 for (int i = 0; i < selectedDialogs.size(); i++) {
                     topicKeys.add(MessagesStorage.TopicKey.of(selectedDialogs.get(i), 0));
@@ -10889,7 +10905,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             hideFloatingButton(selectedDialogs.isEmpty());
         }
         if (writeButton != null) {
-            isNextButton = shouldShowNextButton(this, selectedDialogs, commentView != null ? commentView.getFieldText() : "", false);
+            // Keep the Next arrow and long-press behavior in sync with the confirmation step.
+            isNextButton = shouldConfirmSharedMedia() || shouldShowNextButton(this, selectedDialogs, commentView != null ? commentView.getFieldText() : "", false);
             writeButton.setResourceId(isNextButton ? R.drawable.msg_arrow_forward : R.drawable.attach_send);
         }
     }
@@ -12112,7 +12129,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (shareTopView == null) {
             shareTopView = new ShareTopView(getParentActivity(), getResourceProvider());
             shareTopView.setLayoutClickListener(v -> {
-                if (hasSharedMediaEntries()) openSharedMediaEditor();
+                // Tapping the thumbnail still opens the editor to apply changes to the picker.
+                if (hasSharedMediaEntries()) openSharedMediaEditor(false);
             });
             shareTopView.setOnModeChangeListener((prev, next) -> {
                 if (commentView == null) return;
@@ -12151,7 +12169,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         shareTopView.setRecipients(currentAccount, selectedDialogs);
     }
 
-    private void openSharedMediaEditor() {
+    // Only single-recipient media shares had a separate confirmation step before the upstream change.
+    private boolean shouldConfirmSharedMedia() {
+        return selectedDialogs.size() == 1 && hasSharedMediaEntries();
+    }
+
+    private void openSharedMediaEditor(boolean confirmSend) {
         if (sharedMediaEntries == null || sharedMediaEntries.isEmpty() || getParentActivity() == null) {
             return;
         }
@@ -12259,7 +12282,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     shareTopView.setSharedMedia(currentAccount, sharedMediaEntries);
                 }
                 final boolean useExternalOptions = !notify || scheduleDate != 0 || forceDocument;
-                if (useExternalOptions && delegate != null && !selectedDialogs.isEmpty()) {
+                // A normal Send from the confirmation screen must also submit the share.
+                if ((confirmSend || useExternalOptions) && delegate != null && !selectedDialogs.isEmpty()) {
                     DialogsActivity.this.notify = notify;
                     DialogsActivity.this.scheduleDate = scheduleDate;
                     DialogsActivity.this.forceDocument = forceDocument;
