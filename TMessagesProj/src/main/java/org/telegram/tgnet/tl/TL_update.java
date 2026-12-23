@@ -31,12 +31,16 @@ public class TL_update {
         }
     }
 
-    public static class TL_updateBotPurchasedPaidMedia extends TLRPC.Update {
+    // All bot events with a qts share one sequence, even across update types.
+    public static abstract class BotQtsUpdate extends TLRPC.Update {
+        public int qts;
+    }
+
+    public static class TL_updateBotPurchasedPaidMedia extends BotQtsUpdate {
         public static final int constructor = 0x283bd312;
 
         public long user_id;
         public String payload;
-        public int qts;
 
         public void readParams(InputSerializedData stream, boolean exception) {
             user_id = stream.readInt64(exception);
@@ -67,13 +71,12 @@ public class TL_update {
         }
     }
 
-    public static class TL_updateBotSubscriptionExpire extends TLRPC.Update {
+    public static class TL_updateBotSubscriptionExpire extends BotQtsUpdate {
         public static final int constructor = 0xa8ae3eb1;
 
         public long user_id;
         public String payload;
         public int until_date;
-        public int qts;
 
         public void readParams(InputSerializedData stream, boolean exception) {
             user_id = stream.readInt64(exception);
@@ -373,14 +376,13 @@ public class TL_update {
         }
     }
 
-    public static class TL_updateMessagePollVote extends TLRPC.Update {
+    public static class TL_updateMessagePollVote extends BotQtsUpdate {
         public static final int constructor = 0x7699F014;
 
         public long poll_id;
         public TLRPC.Peer peer;
         public ArrayList<byte[]> options = new ArrayList<>();
         public ArrayList<Integer> positions = new ArrayList<>();
-        public int qts;
 
         public void readParams(InputSerializedData stream, boolean exception) {
             poll_id = stream.readInt64(exception);
@@ -734,12 +736,11 @@ public class TL_update {
         }
     }
 
-    public static class TL_updateManagedBot extends TLRPC.Update {
+    public static class TL_updateManagedBot extends BotQtsUpdate {
         public static final int constructor = 0x4880ed9a;
 
         public long user_id;
         public long bot_id;
-        public int qts;
 
         public void readParams(InputSerializedData stream, boolean exception) {
             user_id = stream.readInt64(exception);
@@ -1867,6 +1868,64 @@ public class TL_update {
         }
     }
 
+    public static class TL_updateBotMessageReaction extends BotQtsUpdate {
+        public static final int constructor = 0xac21d3ce;
+
+        public TLRPC.Peer peer;
+        public int msg_id;
+        public int date;
+        public TLRPC.Peer actor;
+        public ArrayList<TLRPC.Reaction> old_reactions = new ArrayList<>();
+        public ArrayList<TLRPC.Reaction> new_reactions = new ArrayList<>();
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            peer = TLRPC.Peer.TLdeserialize(stream, stream.readInt32(exception), exception);
+            msg_id = stream.readInt32(exception);
+            date = stream.readInt32(exception);
+            actor = TLRPC.Peer.TLdeserialize(stream, stream.readInt32(exception), exception);
+            old_reactions = Vector.deserialize(stream, TLRPC.Reaction::TLdeserialize, exception);
+            new_reactions = Vector.deserialize(stream, TLRPC.Reaction::TLdeserialize, exception);
+            qts = stream.readInt32(exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            peer.serializeToStream(stream);
+            stream.writeInt32(msg_id);
+            stream.writeInt32(date);
+            actor.serializeToStream(stream);
+            Vector.serialize(stream, old_reactions);
+            Vector.serialize(stream, new_reactions);
+            stream.writeInt32(qts);
+        }
+    }
+
+    public static class TL_updateBotMessageReactions extends BotQtsUpdate {
+        public static final int constructor = 0x09cb7759;
+
+        public TLRPC.Peer peer;
+        public int msg_id;
+        public int date;
+        public ArrayList<TLRPC.ReactionCount> reactions = new ArrayList<>();
+
+        public void readParams(InputSerializedData stream, boolean exception) {
+            peer = TLRPC.Peer.TLdeserialize(stream, stream.readInt32(exception), exception);
+            msg_id = stream.readInt32(exception);
+            date = stream.readInt32(exception);
+            reactions = Vector.deserialize(stream, TLRPC.ReactionCount::TLdeserialize, exception);
+            qts = stream.readInt32(exception);
+        }
+
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            peer.serializeToStream(stream);
+            stream.writeInt32(msg_id);
+            stream.writeInt32(date);
+            Vector.serialize(stream, reactions);
+            stream.writeInt32(qts);
+        }
+    }
+
     public static class TL_updateMessageReactions extends TLRPC.Update {
         public static final int constructor = 0x1e297bfa;
 
@@ -2818,7 +2877,7 @@ public class TL_update {
         }
     }
 
-    public static class TL_updateChannelParticipant extends TLRPC.Update {
+    public static class TL_updateChannelParticipant extends BotQtsUpdate {
         public static final int constructor = 0x985d3abb;
 
         public int flags;
@@ -2829,7 +2888,6 @@ public class TL_update {
         public TLRPC.ChannelParticipant prev_participant;
         public TLRPC.ChannelParticipant new_participant;
         public TLRPC.ExportedChatInvite invite;
-        public int qts;
         public boolean via_chatlist;
 
         public void readParams(InputSerializedData stream, boolean exception) {

@@ -15829,7 +15829,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 update instanceof TL_update.TL_updateEditMessage || update instanceof TL_update.TL_updateFolderPeers || update instanceof TL_update.TL_updatePinnedMessages ||
                 update instanceof TL_update.TL_updateMessageWidgetData) {
             return 0;
-        } else if (update instanceof TL_update.TL_updateNewEncryptedMessage) {
+        } else if (update instanceof TL_update.TL_updateNewEncryptedMessage || update instanceof TL_update.BotQtsUpdate) {
             return 1;
         } else if (update instanceof TL_update.TL_updateNewChannelMessage || update instanceof TL_update.TL_updateDeleteChannelMessages || update instanceof TL_update.TL_updateEditChannelMessage ||
                 update instanceof TL_update.TL_updateChannelWebPage || update instanceof TL_update.TL_updatePinnedChannelMessages) {
@@ -15916,6 +15916,8 @@ public class MessagesController extends BaseController implements NotificationCe
     private static int getUpdateQts(TLRPC.Update update) {
         if (update instanceof TL_update.TL_updateNewEncryptedMessage) {
             return ((TL_update.TL_updateNewEncryptedMessage) update).qts;
+        } else if (update instanceof TL_update.BotQtsUpdate) {
+            return ((TL_update.BotQtsUpdate) update).qts;
         } else {
             return 0;
         }
@@ -15990,6 +15992,14 @@ public class MessagesController extends BaseController implements NotificationCe
 
     // must be run from Utilities.stageQueue
     public void processUpdates(final TLRPC.Updates updates, boolean fromQueue) {
+        if (updates instanceof TLRPC.TL_updateShort && updates.update instanceof TL_update.BotQtsUpdate) {
+            // The regular updateShort path bypasses qts ordering and gap recovery.
+            TLRPC.TL_updates batch = new TLRPC.TL_updates();
+            batch.date = updates.date;
+            batch.updates.add(updates.update);
+            processUpdates(batch, fromQueue);
+            return;
+        }
         if (updates instanceof TLRPC.TL_updates || updates instanceof TLRPC.TL_updatesCombined) {
             boolean hasMessageIdUpdates = false;
             for (int i = 0; i < updates.updates.size(); i++) {
@@ -16309,6 +16319,11 @@ public class MessagesController extends BaseController implements NotificationCe
                             }
                         }
                     } else if (getUpdateType(update) == 1) {
+                        int lastQts = getMessagesStorage().getLastQtsValue();
+                        if (getUpdateQts(update) <= lastQts) {
+                            updates.updates.remove(a--);
+                            continue;
+                        }
                         TLRPC.TL_updates updatesNew = new TLRPC.TL_updates();
                         updatesNew.updates.add(update);
                         updatesNew.pts = getUpdateQts(update);
@@ -16324,11 +16339,12 @@ public class MessagesController extends BaseController implements NotificationCe
                                 break;
                             }
                         }
-                        if (getMessagesStorage().getLastQtsValue() == 0 || getMessagesStorage().getLastQtsValue() + updatesNew.updates.size() == updatesNew.pts) {
+                        if (lastQts == 0 || lastQts + updatesNew.updates.size() == updatesNew.pts) {
                             processUpdateArray(updatesNew.updates, updates.users, updates.chats, false, updates.date);
                             getMessagesStorage().setLastQtsValue(updatesNew.pts);
-                            needReceivedQueue = true;
-                        } else if (getMessagesStorage().getLastPtsValue() != updatesNew.pts) {
+                            // messages.receivedQueue is only available to user accounts.
+                            needReceivedQueue |= update instanceof TL_update.TL_updateNewEncryptedMessage;
+                        } else {
                             if (BuildVars.LOGS_ENABLED) {
                                 FileLog.d(update + " need get diff, qts: " + getMessagesStorage().getLastQtsValue() + " " + updatesNew.pts);
                             }

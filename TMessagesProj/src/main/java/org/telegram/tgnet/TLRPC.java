@@ -31804,6 +31804,10 @@ public class TLRPC {
                     return new TL_update.TL_updateUserName();
                 case TL_update.TL_updateMessageReactions.constructor:
                     return new TL_update.TL_updateMessageReactions();
+                case TL_update.TL_updateBotMessageReaction.constructor:
+                    return new TL_update.TL_updateBotMessageReaction();
+                case TL_update.TL_updateBotMessageReactions.constructor:
+                    return new TL_update.TL_updateBotMessageReactions();
                 case TL_update.TL_updatePhoneCall.constructor:
                     return new TL_update.TL_updatePhoneCall();
                 case TL_update.TL_updateDialogFilter.constructor:
